@@ -118,6 +118,32 @@ public final class MatchingEngine {
         return true;
     }
 
+    /** Moves the clock forward without an event, running every scheduled action due before {@code ts}. */
+    public void advanceTo(long ts) {
+        advanceClock(ts);
+    }
+
+    /** Records an order refused before it reached the exchange (margin or risk limits). It never becomes live. */
+    public void reject(SimOrder order, long ts, String reason) {
+        advanceClock(ts);
+        if (liveOrders.containsKey(order.id()) || order.status() != OrderStatus.PENDING) {
+            throw new IllegalStateException("Order " + order.id() + " already submitted");
+        }
+        order.markSubmitted(ts);
+        order.setStatus(OrderStatus.REJECTED, reason);
+        listener.onOrderUpdated(order);
+    }
+
+    /** Broker-side cancel: takes effect at once, with no latency, even on an order still in flight. */
+    public boolean cancelImmediately(long orderId, long ts, String reason) {
+        advanceClock(ts);
+        SimOrder o = liveOrders.get(orderId);
+        if (o == null) return false;
+        stops.remove(orderId);
+        finish(o, OrderStatus.CANCELED, reason);
+        return true;
+    }
+
     /** Runs every scheduled action regardless of due time. Call at end of replay. */
     public void drainScheduled() {
         while (!scheduled.isEmpty()) runNext();
