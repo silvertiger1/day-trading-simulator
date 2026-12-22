@@ -1,0 +1,102 @@
+# Day Trading Simulator
+
+A futures trading simulator in Java that replays an order-by-order market feed and fills your orders the way an
+exchange queue would: you wait behind the orders that were there first, you get partial fills, and your stops slip.
+
+**Status: in development.** The matching engine and the FIFO profit-and-loss ledger work and are tested. There is no
+user interface, database or real market data yet; everything so far runs on synthetic data. See the [roadmap](#roadmap).
+
+## What works today
+
+**Matching engine** (`engine`, package `matching`)
+
+- Seven order types: market, limit, stop, stop-limit, IOC, FOK and trailing stop.
+- Real queue position. When your limit order rests, the engine records exactly which orders are ahead of it, and fills
+  you only once they have traded or cancelled.
+- Order-entry and cancel latency, fixed or jittered from a seed. A cancel can arrive too late.
+- Self-trade prevention: the newer order is cancelled.
+- No lookahead. Orders and market events run in one time-ordered stream, and going backwards throws.
+- Deterministic: the same input and seed give the same fills.
+
+**Accounting** (`engine`, package `accounting`)
+
+- FIFO tax lots. Every opening fill creates a lot; closing fills consume the oldest lots first.
+- A full audit trail: each closing fill records which lots it closed and the profit or loss on each.
+- Reversals: selling 5 when long 2 closes the 2 and opens a short of 3.
+- Exact arithmetic. Prices are whole ticks and money is whole cents, so there is no floating-point rounding.
+- All or nothing: a rejected fill (repeated, missing, out of order) leaves the ledger unchanged.
+- ES, NQ, CL, GC and 6E (EUR/USD) contract terms are built in.
+
+**Bridge** (`pit-bridge`, optional) connects the engine to my
+[pit-order-book](https://github.com/silvertiger1/pit-order-book) project, which reconstructs order books from raw ticks.
+
+## Try it
+
+Needs JDK 21+ and Maven 3.9+.
+
+```bash
+mvn test
+java -cp engine/target/classes com.silvertiger.tradesim.demo.FifoDemo
+```
+
+The demo is a short scripted ES session with invented prices:
+
+```
+Fill #1  BUY  2 ES @ 6000.00
+    opened lot 1     LONG 2 @ 6000.00
+Fill #2  BUY  3 ES @ 6002.00
+    opened lot 2     LONG 3 @ 6002.00
+Fill #3  SELL 6 ES @ 6000.75
+    closed 2 of lot 1   6000.00 -> 6000.75   +$75.00
+    closed 3 of lot 2   6002.00 -> 6000.75   -$187.50
+    opened lot 3     SHORT 1 @ 6000.75
+
+Position -1 ES, realised -$112.50, unrealised +$25.00 at 6000.25
+```
+
+Fill #3 is a stop at 6001.00. The trade that triggered it also took the last 6001.00 bid, so it filled one tick lower.
+
+To include the bridge, install pit-order-book first (run `mvn install` in its folder), then:
+
+```bash
+mvn -Ppit-bridge test
+```
+
+## How it is tested
+
+70 JUnit tests: 58 in `engine`, 12 in `pit-bridge`. The ones that carry the most weight:
+
+- **P&L reconciliation.** 100,000 random fills across the five contracts. After every fill, the ledger must agree with
+  two calculations that share none of its logic: a cash-flow total, and a slow queue that matches one contract at a time.
+- **Full replay.** 200,000 synthetic order-book messages with a random trader using all seven order types under
+  latency. It produces 4,250 fills and 785 reversals, reconciled after each fill, and a second run must match exactly.
+- **Order-book parity.** The engine's book and pit-order-book's must show the same top 10 levels after every message.
+
+## Design
+
+```
+market events ─┐
+               ├─ one time-ordered stream ─> MatchingEngine ─> FillEngine ─> PositionLedger ─> lots, audit trail, P&L
+your orders ───┘                              (one per session)               (one per account)
+```
+
+- **No market impact.** Your orders never change the replayed book, so history stays as it happened. Large orders
+  therefore look easier to fill than they would be in reality.
+- **FIFO rather than average cost**, because an average hides which entry a profit or loss came from.
+- **The position is derived** from open lots. It is never a separate number that could drift.
+- **No commissions or exchange fees yet**, so P&L is gross.
+
+## Roadmap
+
+- [x] 1. Matching engine, queue position, latency, order-book bridge
+- [x] 2. FIFO lots, audit trail, realised and unrealised P&L
+- [ ] 3. Accounts: buying power, margin, risk limits, margin-call liquidation
+- [ ] 4. PostgreSQL persistence
+- [ ] 5. Replay of real CME data from Databento
+- [ ] 6. Spring Boot service with live updates over WebSockets
+- [ ] Later: browser interface, news summaries, a trading glossary and tutor chatbot
+
+## About
+
+Built by Andrew Mene-Otubu ([silvertiger1](https://github.com/silvertiger1)). I make the design decisions; the code is
+written with AI assistance (Claude). For learning and simulation only. It places no real orders and is not financial advice.
