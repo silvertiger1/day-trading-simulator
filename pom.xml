@@ -6,7 +6,7 @@
 
     <groupId>com.silvertiger.tradesim</groupId>
     <artifactId>day-trading-simulator</artifactId>
-    <version>0.3.0-SNAPSHOT</version>
+    <version>0.4.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <modules>
@@ -41,11 +41,28 @@
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.2.5</version>
                 </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-dependency-plugin</artifactId>
+                    <version>3.6.1</version>
+                </plugin>
             </plugins>
         </pluginManagement>
     </build>
 
     <profiles>
+        <!-- Its tests need the database running (docker compose up -d), so it is opt-in too. -->
+        <profile>
+            <id>database</id>
+            <modules>
+                <module>persistence</module>
+            </modules>
+        </profile>
         <!-- Needs pit-order-book in the local Maven repository first (run "mvn install" there), so it is opt-in:
              a plain "mvn test" works on a fresh clone. -->
         <profile>

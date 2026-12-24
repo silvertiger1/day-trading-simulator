@@ -15,6 +15,7 @@ import com.silvertiger.tradesim.matching.market.ReplayBook;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /** One instrument traded by an account. Opened by {@link AccountService#openSession}. */
 public final class TradingSession {
@@ -81,6 +82,9 @@ public final class TradingSession {
     public long positionQty() { return account.ledger().position(account.id(), instrument).qty(); }
 
     public List<SimOrder> workingOrders() { return List.copyOf(working.values()); }
+
+    /** Size ahead of a resting order at its price, or empty if it isn't resting in the book. */
+    public Optional<Long> queueAheadQty(long orderId) { return engine.queueAheadQty(orderId); }
 
     // --- What AccountService uses -------------------------------------------------------
 
