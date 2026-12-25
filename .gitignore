@@ -5,3 +5,9 @@ target/
 .DS_Store
 *.class
 .env
+
+# Licensed market data must never be published
+data/
+*.csv
+*.dbn
+*.zst

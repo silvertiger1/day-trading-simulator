@@ -14,6 +14,7 @@ import com.silvertiger.tradesim.matching.OrderType;
 import com.silvertiger.tradesim.matching.Side;
 import com.silvertiger.tradesim.matching.SimFill;
 import com.silvertiger.tradesim.matching.SimOrder;
+import com.silvertiger.tradesim.matching.market.BookView;
 import com.silvertiger.tradesim.matching.market.L3Book;
 
 import javax.sql.DataSource;
@@ -56,6 +57,7 @@ public final class SimulationRun {
     private final AccountService account;
     private final Map<Long, InstrumentSpec> instruments = new HashMap<>();
     private final Map<Long, TradingSession> sessions = new LinkedHashMap<>();
+    private final Map<Long, BookView> books = new HashMap<>();
     private final Map<Long, TrackedOrder> orders = new HashMap<>();
 
     // Results produced since the last save.
@@ -82,8 +84,10 @@ public final class SimulationRun {
         this.account = new AccountService(accountId, setup.startingCashCents(), setup.limits(), new Recorder());
         for (AccountSetup.Session s : setup.sessions()) {
             instruments.put(s.instrument().id(), s.instrument());
+            L3Book book = new L3Book();
+            books.put(s.instrument().id(), book);
             sessions.put(s.instrument().id(), account.openSession(s.instrument(), s.margin(), s.feeCentsPerContract(),
-                    new L3Book(), s.latency().toModel()));
+                    book, s.latency().toModel()));
         }
     }
 
@@ -94,17 +98,43 @@ public final class SimulationRun {
     /** Applies the next market event. Returns it, or null at the end of the data. */
     public MarketEvent step() throws SQLException {
         requireOpen();
-        if (pagePos == page.size()) {
-            page = store.readEvents(dataSetId, eventCursor, PAGE, instruments);
-            pagePos = 0;
-            if (page.isEmpty()) return null;
-        }
+        if (!loadPage()) return null;
         MarketEvent e = page.get(pagePos);
         if (e.instrument() != null) sessions.get(e.instrument().id()).onMarketEvent(e.event()); // null: not traded here
         pagePos++;
         eventCursor++;
         clock = e.event().tsNanos();
         return e;
+    }
+
+    /**
+     * Applies every event that shares the next timestamp. Real feeds describe one market event in several records, so
+     * this is how to follow real data: between instants the book is always complete.
+     *
+     * @return how many events were applied; 0 at the end of the data
+     */
+    public int stepInstant() throws SQLException {
+        MarketEvent first = step();
+        if (first == null) return 0;
+        int n = 1;
+        while (nextTimestampIs(first.event().tsNanos())) {
+            step();
+            n++;
+        }
+        return n;
+    }
+
+    private boolean nextTimestampIs(long ts) throws SQLException {
+        return loadPage() && page.get(pagePos).event().tsNanos() == ts;
+    }
+
+    /** Makes sure the next event is in memory. False at the end of the data. */
+    private boolean loadPage() throws SQLException {
+        if (pagePos == page.size()) {
+            page = store.readEvents(dataSetId, eventCursor, PAGE, instruments);
+            pagePos = 0;
+        }
+        return !page.isEmpty();
     }
 
     /** The id to give the next order. */
@@ -154,6 +184,12 @@ public final class SimulationRun {
     public AccountSnapshot snapshot() { return account.snapshot(); }
 
     public TradingSession session(InstrumentSpec instrument) { return sessions.get(instrument.id()); }
+
+    /** The real order book, read-only. */
+    public BookView book(InstrumentSpec instrument) { return books.get(instrument.id()); }
+
+    /** Time of the last event applied, in nanoseconds since 1970 UTC. */
+    public long clock() { return clock; }
 
     public List<PositionLot> openLots(InstrumentSpec instrument) { return account.ledger().openLots(accountId, instrument); }
 

@@ -3,9 +3,9 @@
 A futures trading simulator in Java that replays an order-by-order market feed and fills your orders the way an
 exchange queue would: you wait behind the orders that were there first, you get partial fills, and your stops slip.
 
-**Status: in development.** The matching engine, the FIFO profit-and-loss ledger, margin and risk
-limits, and saving to PostgreSQL work and are tested. There is no user interface or real market data yet; everything so
-far runs on synthetic data. See the [roadmap](#roadmap).
+**Status: in development.** The matching engine, the FIFO profit-and-loss ledger, margin and risk limits, saving to
+PostgreSQL, and importing order-by-order CME data from Databento work and are tested. The tests use synthetic data; the importer has also been checked on real ES data. There
+is no user interface yet. See the [roadmap](#roadmap).
 
 ## What works today
 
@@ -46,6 +46,14 @@ far runs on synthetic data. See the [roadmap](#roadmap).
 - Resuming replays the saved inputs and compares the outcome with the saved results. If history was edited, or the
   engine's rules changed, it refuses to continue.
 - Two programs can't overwrite each other's saves.
+
+**Real market data** (`market-data`, optional, needs PostgreSQL)
+
+- Imports Databento's CME order-by-order (`mbo`) files for ES, NQ, CL, GC and 6E, and merges several into one timeline.
+- Checks the price before downloading, and won't go over a limit you set.
+- Treats the several records of one market event as a single moment, so you can never trade on a half-updated book.
+- Refuses files that would give wrong queue positions, and says why. Reports lost packets and contradictory records.
+- A replay command that waits in the real queue and shows how long each fill took.
 
 **Bridge** (`pit-bridge`, optional) connects the engine to my
 [pit-order-book](https://github.com/silvertiger1/pit-order-book) project, which reconstructs order books from raw ticks.
@@ -97,8 +105,8 @@ Needs Docker. This starts PostgreSQL on port 5433, runs the database tests, then
 ```bash
 docker compose up -d --wait
 mvn -Pdatabase package
-java -jar persistence/target/persistence-0.4.0-SNAPSHOT.jar
-java -jar persistence/target/persistence-0.4.0-SNAPSHOT.jar
+java -jar persistence/target/persistence-0.5.0-SNAPSHOT.jar
+java -jar persistence/target/persistence-0.5.0-SNAPSHOT.jar
 ```
 
 The second run is a new program that finds the account and carries on:
@@ -116,6 +124,23 @@ Replaying the rest of the market...
 `docker compose down` stops the database and keeps the data; `docker compose down -v` deletes it. To use a different
 database, set `TRADESIM_DB_URL`, `TRADESIM_DB_USER` and `TRADESIM_DB_PASSWORD`.
 
+### With real market data
+
+Needs the database running and a [Databento](https://databento.com) account. Downloads cost money or credit, so check first.
+In Git Bash or any Unix shell, this asks for your API key without showing it, and forgets it when you close the window:
+
+```bash
+read -rsp "Databento key: " DATABENTO_API_KEY && export DATABENTO_API_KEY
+alias mdt='java -jar market-data/target/market-data-0.5.0-SNAPSHOT.jar'
+mdt cost ES 2026-12-15T00:00 2026-12-15T00:10
+mdt download ES 2026-12-15T00:00 2026-12-15T00:10 --max-cost 1.00
+mdt import es-dec-15 ES=data/ES-2026-12-15.csv
+mdt replay es-dec-15 ES
+```
+
+Downloads start at 00:00 UTC on a weekday because that is when Databento supplies the full order book. The data is
+licensed, so `.gitignore` keeps it out of this repository. Don't republish it.
+
 ### With the order book bridge
 
 Install pit-order-book first (run `mvn install` in its folder), then:
@@ -126,7 +151,7 @@ mvn -Ppit-bridge test
 
 ## How it is tested
 
-94 JUnit tests: 72 in `engine`, 12 in `pit-bridge`, 10 in `persistence`. The ones that carry the most weight:
+105 JUnit tests: 72 in `engine`, 12 in `pit-bridge`, 10 in `persistence`, 11 in `market-data`. The ones that carry the most weight:
 
 - **P&L reconciliation.** 100,000 random fills across the five contracts. After every fill, the ledger must agree with
   two calculations that share none of its logic: a cash-flow total, and a slow queue that matches one contract at a time.
@@ -136,6 +161,8 @@ mvn -Ppit-bridge test
   latency. It produces 4,250 fills and 785 reversals, reconciled after each fill, and a second run must match exactly.
 - **Crash and resume.** An account is saved, abandoned mid-trade and resumed 30 times. All 7,874 rows it leaves behind must
   be identical to those of an account that was never interrupted.
+- **Importer against an exchange.** A simulated exchange trades and writes files in Databento's format. After each of 39,046
+  events, every order must be at the right price, size and place in its queue.
 - **Order-book parity.** The engine's book and pit-order-book's must show the same top 10 levels after every message.
 
 ## Design
@@ -157,6 +184,8 @@ market events ──────────────────────
 - **Losses count straight away.** Buying power is based on equity, including open profit and loss, not cash alone.
 - **Inputs are the record; results are checked against them.** The market events and your orders are enough to rebuild
   everything else. Restoring a snapshot instead would lose queue positions and orders in flight.
+- **Time is when you could have known.** Imported events use the time they were received, not the earlier time the exchange
+  processed them.
 - **Margin figures are inputs.** Brokers and exchanges change them often, so none are built in.
 
 ## Roadmap
@@ -165,7 +194,7 @@ market events ──────────────────────
 - [x] 2. FIFO lots, audit trail, realised and unrealised P&L
 - [x] 3. Accounts: buying power, margin, risk limits, margin-call liquidation
 - [x] 4. PostgreSQL persistence: save, resume and audit
-- [ ] 5. Replay of real CME data from Databento
+- [x] 5. Import and replay of CME data from Databento
 - [ ] 6. Spring Boot service with live updates over WebSockets
 - [ ] Later: browser interface, news summaries, a trading glossary and tutor chatbot
 
