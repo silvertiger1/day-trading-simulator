@@ -39,6 +39,8 @@ class MarketDataToolTest {
     final List<String> requests = new ArrayList<>();
     String price = "0.4321";
     int downloadStatus = 200;
+    boolean changeover;
+    boolean symbologyDown;
     String payload;
 
     final PGSimpleDataSource db = (PGSimpleDataSource) Database.fromEnvironment();
@@ -55,6 +57,19 @@ class MarketDataToolTest {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/v0/", ex -> {
             String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (ex.getRequestURI().getPath().endsWith("symbology.resolve")) {
+                // The shape of the reply is from Databento's documentation.
+                String d = body.contains("start_date=") ? body.replaceAll(".*start_date=([0-9-]+).*", "$1") : "";
+                String text = body.contains("symbols=ES.v.0")
+                        ? changeover ? "{\"result\":{\"ES.v.0\":[{\"d0\":\"2025-12-15\",\"d1\":\"2025-12-16\",\"s\":\"101\"},{\"d0\":\"2025-12-16\",\"d1\":\"2025-12-23\",\"s\":\"202\"}]},\"status\":0}"
+                                     : "{\"result\":{\"ES.v.0\":[{\"d0\":\"2025-12-15\",\"d1\":\"2025-12-23\",\"s\":\"202\"}]},\"status\":0}"
+                        : "{\"result\":{\"x\":[{\"d0\":\"" + d + "\",\"d1\":\"2025-12-23\",\"s\":\"" + (body.contains("symbols=101") ? "ESZ5" : "ESH6") + "\"}]}}";
+                byte[] b = text.getBytes(StandardCharsets.UTF_8);
+                ex.sendResponseHeaders(symbologyDown ? 500 : 200, b.length);
+                ex.getResponseBody().write(b);
+                ex.close();
+                return;
+            }
             requests.add(ex.getRequestMethod() + " " + ex.getRequestURI() + " " + body);
             boolean auth = ("Basic " + java.util.Base64.getEncoder().encodeToString((KEY + ":").getBytes())).equals(ex.getRequestHeaders().getFirst("Authorization"));
             boolean cost = ex.getRequestURI().getPath().endsWith("get_cost");
@@ -99,9 +114,22 @@ class MarketDataToolTest {
         String replay = run(0, "replay", "monday", "ES");
         System.out.println(replay);
         assertTrue(replay.contains("bid at or above offer in 0 of"), replay);
-        assertTrue(replay.contains("filled") && replay.contains("monday-demo-1"));
+        assertTrue(replay.contains("Filled within a minute") && replay.contains("monday-demo-1"));
         assertTrue(run(0, "replay", "monday").contains("monday-demo-2"));
         assertTrue(run(1, "import", "monday", "ES=" + file).contains("already exists"));
+    }
+
+    @Test
+    void namesTheContractAndWarnsNearAChangeover() {
+        String[] cost = {"cost", "ES", "2025-12-15T00:00", "2025-12-15T00:10"};
+        String quiet = run(0, cost);
+        assertTrue(quiet.contains("Contract: ESH6") && !quiet.contains("WARNING"), quiet);
+        changeover = true;
+        String warned = run(0, cost);
+        assertTrue(warned.contains("Contract: ESZ5") && warned.contains("moves to ESH6 on 2025-12-16"), warned);
+        symbologyDown = true;
+        String unknown = run(0, cost);
+        assertTrue(unknown.contains("Couldn't check which contract") && unknown.contains("$0.4321"), "still gives the price: " + unknown);
     }
 
     @Test

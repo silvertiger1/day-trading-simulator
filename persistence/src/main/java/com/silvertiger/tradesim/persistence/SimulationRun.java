@@ -16,6 +16,7 @@ import com.silvertiger.tradesim.matching.SimFill;
 import com.silvertiger.tradesim.matching.SimOrder;
 import com.silvertiger.tradesim.matching.market.BookView;
 import com.silvertiger.tradesim.matching.market.L3Book;
+import com.silvertiger.tradesim.matching.market.RealMarketEvent;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -23,12 +24,14 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 
 /**
  * One account being traded through a stored data set. Step the market forward, send orders, and {@link #save} when you
@@ -40,6 +43,10 @@ import java.util.Objects;
 public final class SimulationRun {
 
     private static final int PAGE = 10_000;
+    private static final int RECENT = 40;
+
+    /** An order and what it trades. The order is live: it changes as the replay moves on. */
+    public record PlacedOrder(SimOrder order, InstrumentSpec instrument) { }
 
     private enum Kind { SUBMIT, CANCEL, NEW_DAY, FINISH }
 
@@ -58,7 +65,9 @@ public final class SimulationRun {
     private final Map<Long, InstrumentSpec> instruments = new HashMap<>();
     private final Map<Long, TradingSession> sessions = new LinkedHashMap<>();
     private final Map<Long, BookView> books = new HashMap<>();
-    private final Map<Long, TrackedOrder> orders = new HashMap<>();
+    private final LinkedHashMap<Long, TrackedOrder> orders = new LinkedHashMap<>(); // in the order they were sent
+    private final Map<Long, ArrayDeque<RealMarketEvent.Trade>> recentTrades = new HashMap<>();
+    private final ArrayDeque<BookedFill> recentFills = new ArrayDeque<>();
 
     // Results produced since the last save.
     private final List<Command> newCommands = new ArrayList<>();
@@ -100,7 +109,12 @@ public final class SimulationRun {
         requireOpen();
         if (!loadPage()) return null;
         MarketEvent e = page.get(pagePos);
-        if (e.instrument() != null) sessions.get(e.instrument().id()).onMarketEvent(e.event()); // null: not traded here
+        if (e.instrument() != null) { // null: not traded by this account
+            sessions.get(e.instrument().id()).onMarketEvent(e.event());
+            if (e.event() instanceof RealMarketEvent.Trade t) {
+                remember(recentTrades.computeIfAbsent(e.instrument().id(), id -> new ArrayDeque<>()), t);
+            }
+        }
         pagePos++;
         eventCursor++;
         clock = e.event().tsNanos();
@@ -135,6 +149,16 @@ public final class SimulationRun {
             pagePos = 0;
         }
         return !page.isEmpty();
+    }
+
+    private static <T> void remember(ArrayDeque<T> recent, T item) {
+        recent.addFirst(item);
+        if (recent.size() > RECENT) recent.removeLast();
+    }
+
+    /** When the next market event happens, or empty at the end of the data. */
+    public OptionalLong nextEventTime() throws SQLException {
+        return loadPage() ? OptionalLong.of(page.get(pagePos).event().tsNanos()) : OptionalLong.empty();
     }
 
     /** The id to give the next order. */
@@ -195,6 +219,23 @@ public final class SimulationRun {
 
     public long accountId() { return accountId; }
 
+    public List<InstrumentSpec> instruments() { return sessions.values().stream().map(TradingSession::instrument).toList(); }
+
+    /** The latest market trades, newest first. */
+    public List<RealMarketEvent.Trade> recentTrades(InstrumentSpec instrument) {
+        ArrayDeque<RealMarketEvent.Trade> t = recentTrades.get(instrument.id());
+        return t == null ? List.of() : List.copyOf(t);
+    }
+
+    /** This account's latest fills, newest first. */
+    public List<BookedFill> recentFills() { return List.copyOf(recentFills); }
+
+    /** This account's latest orders, newest first, including any the broker sent to close a position. */
+    public List<PlacedOrder> recentOrders(int limit) {
+        return orders.sequencedValues().reversed().stream().limit(limit)
+                .map(t -> new PlacedOrder(t.order(), t.instrument())).toList();
+    }
+
     /** How many market events have been applied. */
     public long eventCursor() { return eventCursor; }
 
@@ -217,6 +258,7 @@ public final class SimulationRun {
     private final class Recorder implements AccountListener {
         @Override public void onFill(BookedFill fill, long feeCents) {
             newFills.add(new FeeFill(fill, feeCents));
+            remember(recentFills, fill);
             fillCount++;
             changed(fill.fill().orderId());
         }

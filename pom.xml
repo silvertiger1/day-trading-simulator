@@ -6,7 +6,7 @@
 
     <groupId>com.silvertiger.tradesim</groupId>
     <artifactId>day-trading-simulator</artifactId>
-    <version>0.5.0-SNAPSHOT</version>
+    <version>0.6.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <modules>
@@ -62,6 +62,7 @@
             <modules>
                 <module>persistence</module>
                 <module>market-data</module>
+                <module>live</module>
             </modules>
         </profile>
         <!-- Needs pit-order-book in the local Maven repository first (run "mvn install" there), so it is opt-in:

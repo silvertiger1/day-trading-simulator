@@ -19,7 +19,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,7 +45,7 @@ public final class MarketDataTool {
                   Saves one or more files to the database as one data set.
 
               replay NAME [ES]
-                  Trades one contract through it, waiting in the real queue.
+                  Joins the real queue every five seconds and times how long each fill takes.
 
             Products: ES, NQ, CL, GC, 6E. Times are UTC, and downloads start at 00:00 on a weekday.
             cost and download read your key from the DATABENTO_API_KEY environment variable.""";
@@ -93,6 +95,7 @@ public final class MarketDataTool {
         require(args.length == 4, "use: cost ES 2026-12-15T00:00 2026-12-15T00:10");
         DatabentoClient.Request r = request(args);
         BigDecimal cost = client().cost(r);
+        describeContract(r);
         out.printf("%s from %s to %s UTC would cost about $%s. Nothing was downloaded or charged.%n", args[1], args[2], args[3], dollars(cost));
     }
 
@@ -107,9 +110,30 @@ public final class MarketDataTool {
         }
         DatabentoClient.Request r = request(args);
         Path file = Path.of(env.getOrDefault("TRADESIM_DATA_DIR", "data")).resolve(args[1] + "-" + r.start().toLocalDate() + ".csv");
-        out.println("Checking the price, then downloading...");
+        out.println("Checking the contract and the price, then downloading...");
+        describeContract(r);
         BigDecimal cost = client().download(r, file, limit);
         out.printf(Locale.ROOT, "Saved %s (%.1f MB). Cost about $%s.%n", file, Files.size(file) / 1e6, dollars(cost));
+    }
+
+    /** Names the contract, and warns if traders are about to leave it. Only information, so a failure here stops nothing. */
+    private void describeContract(DatabentoClient.Request r) throws InterruptedException {
+        LocalDate day = r.start().toLocalDate(), until = day.plusDays(8), tomorrow = LocalDate.now(ZoneOffset.UTC).plusDays(1);
+        if (until.isAfter(tomorrow)) until = tomorrow;
+        try {
+            if (!until.isAfter(day)) return;
+            List<DatabentoClient.Contract> contracts = client().contracts(r, until);
+            if (contracts.isEmpty()) return;
+            out.println("Contract: " + contracts.get(0).name());
+            if (contracts.size() > 1) {
+                DatabentoClient.Contract next = contracts.get(1);
+                out.printf("WARNING: most trading moves to %s on %s, within a week of this date. The market is unusual around a%n"
+                        + "changeover, so queues here won't be typical. A date at least a week earlier, or after it, is better.%n",
+                        next.name(), next.first());
+            }
+        } catch (IOException | DateTimeParseException e) {
+            out.println("Couldn't check which contract this is: " + e.getMessage());
+        }
     }
 
     private void importFiles(String[] args) throws IOException, SQLException {
@@ -158,9 +182,10 @@ public final class MarketDataTool {
         int n = 1;
         while (store.findAccount(args[1] + "-demo-" + n).isPresent()) n++;
         // Example margin and fees. Real ones come from a broker and change often.
-        AccountSetup setup = new AccountSetup(args[1] + "-demo-" + n, 5_000_000, RiskLimits.NONE, List.of(new AccountSetup.Session(
+        // Plenty of cash, so that the measurement never stops for margin.
+        AccountSetup setup = new AccountSetup(args[1] + "-demo-" + n, 1_000_000_000, RiskLimits.NONE, List.of(new AccountSetup.Session(
                 instrument, new MarginSpec(2_500_000, 2_200_000), 225, LatencySettings.NONE)));
-        out.printf("Trading 1 %s at a time through \"%s\" (times are UTC)%n", instrument.symbol(), args[1]);
+        out.printf("Joining the %s queue every five seconds through \"%s\" (times are UTC)%n", instrument.symbol(), args[1]);
         new QueueDemo(store.open(setup, data.getAsLong()), instrument, out).play();
         out.println("Saved as account \"" + setup.name() + "\"");
     }

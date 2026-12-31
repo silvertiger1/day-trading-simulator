@@ -1,0 +1,178 @@
+/* The colours come from pit trading cards: blue for buys, red for sells. Jacket yellow means you, and nothing else. */
+:root {
+  --floor: #d6dedd;
+  --card: #f7f9f8;
+  --rule: #bac7c5;
+  --ink: #14211f;
+  --soft: #4b5f5c;
+  --buy: #1b4d9b;
+  --buy-wash: #c9d8ef;
+  --sell: #ab2b24;
+  --sell-wash: #f0d0cc;
+  --you: #f4b81c;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--floor);
+  color: var(--ink);
+  font: 15px/1.4 Bahnschrift, "DIN Alternate", "Roboto Condensed", "Liberation Sans Narrow", "Arial Narrow", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
+ul { list-style: none; }
+h2 { font-size: 15px; font-weight: 600; margin: 20px 0 6px; }
+
+button, input, select { font: inherit; color: inherit; }
+button {
+  background: var(--card);
+  border: 1px solid var(--soft);
+  border-radius: 3px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--ink); }
+button:disabled { opacity: .45; cursor: default; }
+button.strong { background: var(--ink); border-color: var(--ink); color: #fff; min-width: 76px; }
+button.plain { background: none; border: 0; padding: 6px 0; text-decoration: underline; text-underline-offset: 3px; }
+button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+.message { min-height: 1.4em; margin-top: 8px; }
+.message.bad { color: var(--sell); }
+.empty { color: var(--soft); }
+.neg { color: var(--sell); }
+
+/* --- choosing a session --- */
+
+#lobby { max-width: 720px; margin: 0 auto; padding: 64px 24px; }
+#lobby h1 { font-size: 40px; line-height: 1.1; font-weight: 600; }
+.lede { font-size: 19px; margin: 10px 0 36px; color: var(--soft); }
+.choices li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 16px;
+  align-items: center;
+  background: var(--card);
+  border-bottom: 1px solid var(--rule);
+  padding: 12px 16px;
+}
+.choices small { grid-column: 1; color: var(--soft); font-size: 14px; }
+.choices button { grid-column: 2; grid-row: 1 / 3; min-width: 92px; }
+
+/* --- the desk --- */
+
+header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 10px 20px 14px;
+  background: var(--card);
+}
+.title { display: grid; line-height: 1.25; }
+.title span { font-size: 13px; color: var(--soft); }
+#clock { font-size: 28px; font-weight: 600; margin-left: auto; }
+.replay, #speeds { display: flex; gap: 6px; }
+#speeds { gap: 0; }
+#speeds button { border-radius: 0; margin-left: -1px; padding: 6px 9px; }
+.progress { position: absolute; inset: auto 0 0; height: 4px; background: var(--rule); }
+.progress i { display: block; height: 100%; width: 0; background: var(--ink); }
+
+#problem { background: var(--sell); color: #fff; padding: 10px 20px; }
+
+.floor {
+  display: grid;
+  grid-template-columns: minmax(420px, 1.15fr) minmax(340px, 1fr) minmax(270px, .75fr);
+  gap: 20px;
+  padding: 16px 20px 32px;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+
+#tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+#tabs button { min-width: 64px; font-weight: 600; }
+
+.ladder { background: var(--card); }
+.row { display: grid; grid-template-columns: 62px 1fr 92px 1fr 62px; height: 26px; align-items: stretch; }
+.row > * { display: flex; align-items: center; justify-content: center; }
+.row.head { color: var(--soft); font-size: 13px; border-bottom: 1px solid var(--rule); }
+.row button { position: relative; border: 0; border-radius: 0; padding: 0 10px; background: none; }
+.row .bid { justify-content: flex-end; color: var(--buy); }
+.row .ask { justify-content: flex-start; color: var(--sell); }
+.row .bar { position: absolute; top: 2px; bottom: 2px; pointer-events: none; }
+.row .bid .bar { right: 0; background: var(--buy-wash); }
+.row .ask .bar { left: 0; background: var(--sell-wash); }
+.row button span { position: relative; font-weight: 600; }
+.row button:hover:not(:disabled) { box-shadow: inset 0 0 0 2px currentColor; }
+.row button:disabled { opacity: 1; }
+.row .price { font-weight: 600; }
+.row .price.last { background: var(--ink); color: #fff; }
+.row .mine b { background: var(--you); padding: 0 7px; border-radius: 2px; font-weight: 600; }
+.hint { margin-top: 8px; color: var(--soft); font-size: 14px; }
+
+#ticket { background: var(--card); padding: 14px 16px; margin-top: 45px; }
+.fields { display: flex; flex-wrap: wrap; gap: 10px 12px; }
+.fields label { display: grid; gap: 3px; flex: 1 1 110px; font-size: 13px; color: var(--soft); }
+.fields input, .fields select {
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  font-size: 16px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--soft);
+  border-radius: 3px;
+}
+.fields label:nth-child(2) { flex: 3 1 200px; }
+.sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.sides button { color: #fff; border: 0; padding: 11px 8px; font-size: 17px; font-weight: 600; }
+.sides .buy { background: var(--buy); }
+.sides .sell { background: var(--sell); }
+.sides button:hover:not(:disabled) { filter: brightness(1.12); }
+
+/* The queue: the front is on the left, the grey is everyone ahead, and the yellow is you moving up. */
+#working li { background: var(--card); padding: 10px 14px 12px; margin-bottom: 6px; }
+#working .line { display: flex; align-items: center; gap: 10px; }
+#working .line > span:first-child { font-weight: 600; margin-right: auto; }
+#working button { padding: 3px 10px; }
+.side-BUY { color: var(--buy); }
+.side-SELL { color: var(--sell); }
+.queue { display: flex; height: 16px; margin: 9px 0 5px; background: #e4eae9; }
+.queue .ahead { background: repeating-linear-gradient(90deg, #8a9c99 0 5px, transparent 5px 7px); transition: width .1s linear; }
+.queue .you { width: 14px; flex: none; background: var(--you); }
+#working small { color: var(--soft); font-size: 14px; }
+
+#finished { max-height: 300px; overflow-y: auto; }
+#finished li { padding: 5px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
+#finished small { display: block; color: var(--soft); font-size: 13px; }
+
+.position { background: var(--card); padding: 12px 16px 14px; margin-top: 45px; }
+.position h2 { margin-top: 0; }
+#position { font-size: 24px; font-weight: 600; line-height: 1.2; }
+#open { margin: 2px 0 10px; }
+dl > div { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+dt { color: var(--soft); }
+dl .big dt { color: var(--ink); }
+dl .big dd { font-size: 22px; font-weight: 600; line-height: 1.2; }
+.tape { height: 168px; overflow-y: auto; font-size: 14px; }
+.tape li { display: grid; grid-template-columns: 74px 44px 1fr auto; padding: 2px 0; }
+.tape .when { color: var(--soft); }
+
+@media (max-width: 1120px) {
+  .floor { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .money { grid-column: 1 / -1; }
+  .position { margin-top: 0; }
+  header { flex-wrap: wrap; gap: 10px 20px; }
+}
+@media (max-width: 760px) {
+  .floor { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .row { grid-template-columns: 44px 1fr 80px 1fr 44px; }
+  #ticket { margin-top: 0; }
+  #clock { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .queue .ahead { transition: none; } }

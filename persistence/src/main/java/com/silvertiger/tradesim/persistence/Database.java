@@ -20,8 +20,7 @@ import java.util.List;
 /**
  * Connects to PostgreSQL and brings its tables up to date.
  *
- * <p>Migration files follow Flyway's naming ({@code V1__name.sql}), so Flyway can take over when Spring Boot arrives
- * in slice 6. A migration that has been applied must never be edited; {@link #migrate} refuses to run if one was.
+ * <p>Migration files follow Flyway's naming ({@code V1__name.sql}), so it could take over if this outgrows them. A migration that has been applied must never be edited; {@link #migrate} refuses to run if one was.
  */
 public final class Database {
 

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day Trading Simulator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<main id="lobby" hidden>
+  <h1>Day Trading Simulator</h1>
+  <p class="lede">Replay a futures market order by order. When you join a queue, you wait your turn in it.</p>
+  <section>
+    <h2>Start a new session</h2>
+    <ul id="dataSets" class="choices"></ul>
+  </section>
+  <section id="savedSection" hidden>
+    <h2>Carry on from a save</h2>
+    <ul id="saved" class="choices"></ul>
+  </section>
+  <p id="lobbyMessage" class="message" role="alert"></p>
+</main>
+
+<div id="desk" hidden>
+  <header>
+    <button id="leave" class="plain">All sessions</button>
+    <div class="title"><strong id="name"></strong><span id="source"></span></div>
+    <time id="clock"></time>
+    <div class="replay" role="group" aria-label="Replay">
+      <button id="play" class="strong">Play</button>
+      <button id="step" title="Move the market forward by one event">Step</button>
+      <div id="speeds" role="group" aria-label="Speed"></div>
+    </div>
+    <div class="progress" role="progressbar" aria-label="How far through the data" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+  </header>
+  <p id="problem" role="alert" hidden></p>
+
+  <div class="floor">
+    <section class="book" aria-label="Order book">
+      <div id="tabs" role="group" aria-label="Instrument"></div>
+      <div class="ladder">
+        <div class="row head"><span>Yours</span><span>Bids</span><span>Price</span><span>Offers</span><span>Yours</span></div>
+        <div id="rows"></div>
+      </div>
+      <p class="hint">Click a bid to queue a buy at that price, or an offer to queue a sell.</p>
+      <h2>Market trades</h2>
+      <ul id="trades" class="tape"></ul>
+    </section>
+
+    <section class="trade" aria-label="Your orders">
+      <form id="ticket" autocomplete="off">
+        <div class="fields">
+          <label>Quantity <input id="qty" type="number" min="1" max="999" step="1" value="1" required></label>
+          <label>Order type
+            <select id="type">
+              <option value="MARKET">Market</option>
+              <option value="LIMIT">Limit</option>
+              <option value="STOP">Stop</option>
+              <option value="STOP_LIMIT">Stop limit</option>
+              <option value="TRAILING_STOP">Trailing stop</option>
+              <option value="IOC">Fill now or cancel (IOC)</option>
+              <option value="FOK">Fill all or cancel (FOK)</option>
+            </select>
+          </label>
+          <label data-for="STOP STOP_LIMIT">Stop price <input id="trigger" inputmode="decimal"></label>
+          <label data-for="LIMIT STOP_LIMIT IOC FOK">Limit price <input id="limit" inputmode="decimal"></label>
+          <label data-for="TRAILING_STOP">Trail by <input id="trail" inputmode="decimal"></label>
+        </div>
+        <div class="sides">
+          <button type="button" class="buy" data-side="BUY">Buy</button>
+          <button type="button" class="sell" data-side="SELL">Sell</button>
+        </div>
+        <p id="message" class="message" role="status"></p>
+      </form>
+
+      <h2>Working orders</h2>
+      <ul id="working"></ul>
+      <p id="noneWorking" class="empty">None. Join a queue from the order book, or send an order above.</p>
+
+      <h2>Finished orders</h2>
+      <ul id="finished"></ul>
+    </section>
+
+    <section class="money" aria-label="Your account">
+      <div class="position">
+        <h2>Position</h2>
+        <p id="position"></p>
+        <p id="open"></p>
+        <button id="flat">Close position</button>
+      </div>
+      <h2>Account</h2>
+      <dl>
+        <div class="big"><dt>Equity</dt><dd id="equity"></dd></div>
+        <div><dt>Today, after fees</dt><dd id="today"></dd></div>
+        <div><dt>Closed P&amp;L</dt><dd id="realized"></dd></div>
+        <div><dt>Open P&amp;L</dt><dd id="unrealized"></dd></div>
+        <div><dt>Fees</dt><dd id="fees"></dd></div>
+        <div><dt>Margin in use</dt><dd id="margin"></dd></div>
+        <div><dt>Held for working orders</dt><dd id="reserved"></dd></div>
+        <div><dt>Buying power</dt><dd id="power"></dd></div>
+      </dl>
+      <h2>Your fills</h2>
+      <ul id="fills" class="tape"></ul>
+    </section>
+  </div>
+</div>
+
+<script src="/webjars/stomp__stompjs/7.5.0/bundles/stomp.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

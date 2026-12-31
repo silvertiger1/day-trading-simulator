@@ -4,7 +4,7 @@ import com.silvertiger.tradesim.accounting.BookedFill;
 import com.silvertiger.tradesim.matching.SimOrder;
 
 /**
- * Output port of {@link AccountService}, for persistence (slice 4) and live updates (slice 6). Listeners may read
+ * Output port of {@link AccountService}, for persistence (slice 4). Listeners may read
  * the account but must not send orders from inside a callback.
  */
 public interface AccountListener {

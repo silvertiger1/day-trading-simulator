@@ -15,11 +15,16 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -74,6 +79,54 @@ public final class DatabentoClient {
         } catch (NumberFormatException e) {
             throw new IOException("expected a price from Databento but got: " + shorten(response.body()));
         }
+    }
+
+    /** The most traded contract, such as ESH7, from {@code first} up to but not including {@code until}. */
+    public record Contract(String name, LocalDate first, LocalDate until) { }
+
+    /**
+     * Which contract a request would get, and which ones take over in the days before {@code until}, in date order.
+     * Traders move from one contract to the next over a few days, and both are unusual while they do. Free.
+     */
+    public List<Contract> contracts(Request r, LocalDate until) throws IOException, InterruptedException {
+        List<Contract> out = new ArrayList<>();
+        for (Contract byId : resolve(r.product() + ".v.0", "continuous", "instrument_id", r.start().toLocalDate(), until)) {
+            List<Contract> named = resolve(byId.name(), "instrument_id", "raw_symbol", byId.first(), byId.until());
+            String name = named.isEmpty() ? "contract " + byId.name() : named.get(0).name();
+            if (!out.isEmpty() && out.get(out.size() - 1).name().equals(name)) {
+                Contract last = out.remove(out.size() - 1);
+                out.add(new Contract(name, last.first(), byId.until()));
+            } else {
+                out.add(new Contract(name, byId.first(), byId.until()));
+            }
+        }
+        return out;
+    }
+
+    // One mapping looks like {"d0":"2026-11-17","d1":"2026-11-25","s":"10252"}. Too small a job to need a JSON library.
+    private static final Pattern MAPPING = Pattern.compile("\\{[^{}\\[\\]]*}");
+    private static final Pattern FIELD = Pattern.compile("\"(d0|d1|s)\"\\s*:\\s*\"([^\"]*)\"");
+
+    private List<Contract> resolve(String symbol, String from, String to, LocalDate start, LocalDate end) throws IOException, InterruptedException {
+        Map<String, String> p = new LinkedHashMap<>();
+        p.put("dataset", "GLBX.MDP3");
+        p.put("symbols", symbol);
+        p.put("stype_in", from);
+        p.put("stype_out", to);
+        p.put("start_date", start.toString());
+        p.put("end_date", end.toString());
+        HttpResponse<String> response = http.send(request("symbology.resolve")
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form(p))).build(), HttpResponse.BodyHandlers.ofString());
+        requireOk(response.statusCode(), response.body());
+        List<Contract> out = new ArrayList<>();
+        for (Matcher m = MAPPING.matcher(response.body()); m.find(); ) {
+            Map<String, String> f = new LinkedHashMap<>();
+            for (Matcher field = FIELD.matcher(m.group()); field.find(); ) f.put(field.group(1), field.group(2));
+            if (f.size() == 3 && !f.get("s").isEmpty()) out.add(new Contract(f.get("s"), LocalDate.parse(f.get("d0")), LocalDate.parse(f.get("d1"))));
+        }
+        out.sort(java.util.Comparator.comparing(Contract::first));
+        return out;
     }
 
     /**

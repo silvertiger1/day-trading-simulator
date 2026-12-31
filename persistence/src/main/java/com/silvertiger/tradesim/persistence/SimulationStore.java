@@ -140,6 +140,35 @@ public final class SimulationStore {
         }
     }
 
+    /** A stored data set. */
+    public record MarketDataSet(long id, String name, long eventCount) { }
+
+    public List<MarketDataSet> marketDataSets() throws SQLException {
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT id, name, event_count FROM market_data_set ORDER BY id"); ResultSet rs = ps.executeQuery()) {
+            List<MarketDataSet> out = new ArrayList<>();
+            while (rs.next()) out.add(new MarketDataSet(rs.getLong(1), rs.getString(2), rs.getLong(3)));
+            return out;
+        }
+    }
+
+    /** What a data set covers, in instrument order. */
+    public List<InstrumentSpec> instrumentsIn(long dataSetId) throws SQLException {
+        try (Connection c = dataSource.getConnection()) {
+            List<Long> ids = new ArrayList<>();
+            try (PreparedStatement ps = c.prepareStatement(
+                    "SELECT DISTINCT instrument_id FROM market_data_event WHERE data_set_id = ? ORDER BY 1")) {
+                ps.setLong(1, dataSetId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) ids.add(rs.getLong(1));
+                }
+            }
+            List<InstrumentSpec> out = new ArrayList<>();
+            for (long id : ids) out.add(readInstrument(c, id));
+            return out;
+        }
+    }
+
     // ======================================================================================
     // Accounts
     // ======================================================================================
@@ -180,6 +209,26 @@ public final class SimulationStore {
             c.commit();
         }
         return resume(id);
+    }
+
+    /** An account as it was at its last save. */
+    public record SavedAccount(long id, String name, MarketDataSet data, long eventCursor, long equityCents,
+                               long startingCashCents, boolean finished) { }
+
+    /** Every saved account, most recently saved first. */
+    public List<SavedAccount> accounts() throws SQLException {
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(
+                "SELECT a.id, a.name, d.id, d.name, d.event_count, a.event_cursor, a.cash_cents + a.unrealized_pnl_cents,"
+                        + " a.starting_cash_cents, a.finished FROM account a JOIN market_data_set d ON d.id = a.data_set_id"
+                        + " ORDER BY a.saved_at DESC NULLS LAST, a.id DESC"); ResultSet rs = ps.executeQuery()) {
+            List<SavedAccount> out = new ArrayList<>();
+            while (rs.next()) {
+                out.add(new SavedAccount(rs.getLong(1), rs.getString(2),
+                        new MarketDataSet(rs.getLong(3), rs.getString(4), rs.getLong(5)), rs.getLong(6), rs.getLong(7),
+                        rs.getLong(8), rs.getBoolean(9)));
+            }
+            return out;
+        }
     }
 
     public OptionalLong findAccount(String name) throws SQLException {
