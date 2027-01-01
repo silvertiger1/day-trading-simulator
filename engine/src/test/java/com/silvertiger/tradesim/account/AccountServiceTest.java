@@ -9,6 +9,7 @@ import com.silvertiger.tradesim.matching.Side;
 import com.silvertiger.tradesim.matching.SimOrder;
 import com.silvertiger.tradesim.matching.market.L3Book;
 import com.silvertiger.tradesim.matching.market.RealMarketEvent.Add;
+import com.silvertiger.tradesim.matching.market.RealMarketEvent.Clear;
 import com.silvertiger.tradesim.matching.market.RealMarketEvent.Delete;
 import com.silvertiger.tradesim.matching.market.RealMarketEvent.Trade;
 import org.junit.jupiter.api.Test;
@@ -52,6 +53,15 @@ class AccountServiceTest {
         cl.onMarketEvent(new Add(1, 2, SELL, 700, 50));
     }
 
+    /** Replaces the whole book with one price each side, 50 contracts each. */
+    void quote(TradingSession s, long ts, long bid, long ask) {
+        s.onMarketEvent(new Clear(ts));
+        s.onMarketEvent(new Add(ts, nextQuote++, BUY, bid, 50));
+        s.onMarketEvent(new Add(ts, nextQuote++, SELL, ask, 50));
+    }
+
+    long nextQuote = 1_000;
+
     void open(long cashDollars) { open(cashDollars, RiskLimits.NONE, LatencyModel.ZERO); }
 
     static SimOrder buy(long id, long qty) { return SimOrder.market(id, ACCT, BUY, qty); }
@@ -82,7 +92,7 @@ class AccountServiceTest {
 
     @Test
     void marginIsPooledAcrossInstruments() {
-        open(3_010);
+        open(3_020);
         assertTrue(es.submit(buy(1, 2), 2));
         assertFalse(cl.submit(buy(2, 2), 3));
         assertTrue(cl.submit(buy(3, 1), 4));
@@ -114,7 +124,7 @@ class AccountServiceTest {
     void unrealisedLossesReduceBuyingPower() {
         open(3_000);
         es.submit(buy(1, 1), 2);
-        es.onMarketEvent(new Trade(3, SELL, 980, 1)); // 20 ticks x $12.50 = $250 down
+        quote(es, 3, 979, 981); // 20 ticks x $12.50 = $250 down
         AccountSnapshot a = account.snapshot();
         assertEquals(-25_000, a.unrealizedPnlCents());
         assertEquals(300_000 - FEE - 25_000 - 100_000, a.buyingPowerCents());
@@ -142,11 +152,11 @@ class AccountServiceTest {
     void dailyLossLimitBlocksNewRiskButNotExitsUntilTheNextDay() {
         open(10_000, new RiskLimits(100, 100, 100, 50_000), LatencyModel.ZERO);
         es.submit(buy(1, 2), 2);
-        es.onMarketEvent(new Trade(3, SELL, 979, 1)); // 21 ticks x 2 = $525 down
+        quote(es, 3, 978, 980); // 21 ticks x 2 = $525 down
         SimOrder more = cl_buy(2);
         assertFalse(cl.submit(more, 4));
         assertTrue(more.statusReason().contains("daily loss"));
-        es.onMarketEvent(new Trade(5, BUY, 1000, 1)); // recovering doesn't lift the lock
+        quote(es, 5, 999, 1001); // recovering doesn't lift the lock
         assertFalse(cl.submit(cl_buy(3), 6));
         assertTrue(es.submit(sell(4, 2), 7));
         account.startNewDay();
@@ -157,23 +167,28 @@ class AccountServiceTest {
     private static SimOrder cl_buy(long id) { return buy(id, 1); }
 
     @Test
-    void marginCallClosesTheLargestLoserFirstAndStopsOnceTheAccountIsSafe() {
+    void marginCallTakesTheLargestLoserFirstAndClosesOnlyWhatItMust() {
         open(4_100);
         es.submit(buy(1, 2), 2);
         cl.submit(buy(2, 2), 3);
-        cl.onMarketEvent(new Trade(4, SELL, 690, 1));  // CL: 10 x $10 x 2 = $200 down
-        es.onMarketEvent(new Trade(5, SELL, 960, 1));  // ES: 40 x $12.50 x 2 = $1,000 down. Equity ~$2,892 < $3,200
+        quote(cl, 4, 689, 691);                        // CL: 10 x $10 x 2 = $200 down
+        quote(es, 5, 959, 961);                        // ES: 40 x $12.50 x 2 = $1,000 down. Equity $2,892 < $3,200
         assertTrue(calls.isEmpty(), "never in the middle of an instant");
-        es.onMarketEvent(new Trade(6, SELL, 960, 1));
+        es.onMarketEvent(new Trade(6, SELL, 959, 1));
         assertEquals(1, calls.size());
         MarginCall call = calls.get(0);
         assertEquals(ES, call.instrument());
         assertEquals(2, call.positionQty());
-        assertTrue(call.equityCents() < call.maintenanceMarginCents());
-        assertEquals(0, es.positionQty());
+        assertEquals(289_200, call.equityCents());
+        assertEquals(320_000, call.maintenanceMarginCents());
+        assertEquals(new Mark(2 * 960, Mark.Basis.MID), call.mark());
+        // Each contract closed frees $880, less a $2 fee and a tick of slippage. $628 short of 4 x $880, so one will do.
+        assertEquals(1, call.closeQty());
+        assertEquals(1, es.positionQty());
         assertEquals(2, cl.positionQty());
         AccountSnapshot a = account.snapshot();
-        assertTrue(a.equityCents() >= a.maintenanceMarginCents());
+        assertEquals(289_200 - 1250 - FEE, a.equityCents());
+        assertTrue(a.equityCents() >= 3 * 88_000, "back above maintenance, with the buffer");
     }
 
     @Test
@@ -183,16 +198,16 @@ class AccountServiceTest {
         es.onMarketEvent(new Trade(20, BUY, 1000, 1));
         SimOrder stop = SimOrder.stop(2, ACCT, SELL, 2, 900);
         es.submit(stop, 21);                                      // arrives at 31
-        es.onMarketEvent(new Trade(40, SELL, 975, 1));            // $625 down: equity ~$1,471 < $1,600
+        quote(es, 40, 974, 976);                                  // $625 down: equity $1,471 < $1,600
         SimOrder late = SimOrder.limit(3, ACCT, SELL, 2, 1005);
         es.submit(late, 40);                                      // in flight when the call lands
-        es.onMarketEvent(new Trade(41, SELL, 975, 1));
-        assertEquals(0, es.positionQty());
+        es.onMarketEvent(new Trade(41, SELL, 974, 1));
+        assertEquals(1, es.positionQty());
         assertEquals(OrderStatus.CANCELED, stop.status());
         assertEquals("margin call", stop.statusReason());
         assertEquals(OrderStatus.CANCELED, late.status());
         account.finish();
-        assertEquals(0, es.positionQty(), "nothing may reopen the position");
+        assertEquals(1, es.positionQty(), "nothing else may change the position");
         assertTrue(es.workingOrders().isEmpty());
     }
 
@@ -200,17 +215,16 @@ class AccountServiceTest {
     void liquidationThatCannotFillFullyIsRetriedLater() {
         open(5_050);
         es.submit(buy(1, 5), 2);
-        es.onMarketEvent(new Delete(3, 1));
-        es.onMarketEvent(new Add(3, 3, BUY, 970, 2));             // only 2 bid
-        es.onMarketEvent(new Trade(3, SELL, 970, 1));             // 30 x $12.50 x 5 = $1,875 down
-        es.onMarketEvent(new Delete(4, 99));
+        es.onMarketEvent(new Clear(3));
+        es.onMarketEvent(new Add(3, 3, BUY, 889, 2));             // only 2 bid
+        es.onMarketEvent(new Add(3, 4, SELL, 891, 9));            // 110 x $12.50 x 5 = $6,875 down: nothing can save it
+        es.onMarketEvent(new Trade(4, SELL, 889, 1));
         assertEquals(3, es.positionQty());
-        es.onMarketEvent(new Delete(5, 3));
-        es.onMarketEvent(new Add(6, 4, BUY, 960, 10));
-        es.onMarketEvent(new Trade(6, SELL, 930, 1));
-        es.onMarketEvent(new Delete(7, 99));
+        assertEquals(2, calls.get(0).closeQty(), "never more than there is to sell to");
+        es.onMarketEvent(new Trade(5, SELL, 889, 1));
+        es.onMarketEvent(new Trade(6, SELL, 889, 1));
         assertEquals(0, es.positionQty());
-        assertTrue(calls.size() >= 2);
+        assertEquals(3, calls.size());
     }
 
     @Test

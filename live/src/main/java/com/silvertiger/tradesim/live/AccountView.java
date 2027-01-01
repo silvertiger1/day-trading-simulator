@@ -1,5 +1,7 @@
 package com.silvertiger.tradesim.live;
 
+import com.silvertiger.tradesim.account.Mark;
+
 import java.util.List;
 
 /**
@@ -19,9 +21,14 @@ public record AccountView(
     public record Money(long equity, long buyingPower, long cash, long realized, long unrealized, long fees,
                         long marginUsed, long marginReserved, long maintenance, long today, boolean lossLocked) { }
 
-    /** @param averageEntry in ticks, or null when flat */
+    /**
+     * @param averageEntry in ticks, or null when flat
+     * @param mark         what the position is valued at, in ticks. Can fall halfway between two
+     * @param markBasis    where that price came from
+     */
     public record Instrument(String symbol, String tickSize, int decimals, long tickValue, Long last,
                              List<Level> bids, List<Level> asks, long position, Double averageEntry,
+                             double mark, Mark.Basis markBasis,
                              boolean closing, List<Trade> trades) { }
 
     public record Level(long price, long qty) { }

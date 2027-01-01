@@ -116,6 +116,10 @@ class MarketDataToolTest {
         assertTrue(replay.contains("bid at or above offer in 0 of"), replay);
         assertTrue(replay.contains("Filled within a minute") && replay.contains("monday-demo-1"));
         assertTrue(run(0, "replay", "monday").contains("monday-demo-2"));
+        String spreads = run(0, "spreads", "monday");
+        System.out.println(spreads);
+        assertTrue(spreads.contains("ES spread over") && spreads.contains("over 4 ticks isn't trusted"), spreads);
+        assertTrue(run(0, "spreads", "monday", "NQ").contains("There is no NQ"));
         assertTrue(run(1, "import", "monday", "ES=" + file).contains("already exists"));
     }
 

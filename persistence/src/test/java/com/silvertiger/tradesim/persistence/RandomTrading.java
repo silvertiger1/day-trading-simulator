@@ -1,6 +1,7 @@
 package com.silvertiger.tradesim.persistence;
 
 import com.silvertiger.tradesim.account.MarginSpec;
+import com.silvertiger.tradesim.account.MarkRules;
 import com.silvertiger.tradesim.account.RiskLimits;
 import com.silvertiger.tradesim.accounting.InstrumentSpec;
 import com.silvertiger.tradesim.matching.Side;
@@ -25,7 +26,7 @@ final class RandomTrading {
     static AccountSetup setup(String name) {
         List<AccountSetup.Session> sessions = new ArrayList<>();
         for (InstrumentSpec i : INSTRUMENTS) {
-            sessions.add(new AccountSetup.Session(i, new MarginSpec(40_000, 38_000), 210, new LatencySettings(2, 1, 4, 99 + i.id())));
+            sessions.add(new AccountSetup.Session(i, new MarginSpec(40_000, 38_000), new MarkRules(4, 30), 210, new LatencySettings(2, 1, 4, 99 + i.id())));
         }
         return new AccountSetup(name, 1_500_000, new RiskLimits(6, 12, 25, 1_200_000), sessions);
     }
@@ -49,13 +50,16 @@ final class RandomTrading {
             // Clear anything the new price would cross, so the book stays valid.
             for (long gone : live.get(k)) out.add(new MarketEvent(i, new RealMarketEvent.Delete(ts, gone)));
             live.get(k).clear();
-            for (int d = 1; d <= 3; d++) {
-                out.add(new MarketEvent(i, new RealMarketEvent.Add(ts, id, Side.BUY, p - d, 5 + rng.nextInt(20))));
-                live.get(k).add(id++);
+            int weather = rng.nextInt(12), gap = weather == 0 ? 15 : 0; // now and then the spread blows out or the bids vanish
+            for (int d = 1 + gap; d <= 3 + gap; d++) {
+                if (weather != 1) {
+                    out.add(new MarketEvent(i, new RealMarketEvent.Add(ts, id, Side.BUY, p - d, 5 + rng.nextInt(20))));
+                    live.get(k).add(id++);
+                }
                 out.add(new MarketEvent(i, new RealMarketEvent.Add(ts, id, Side.SELL, p + d, 5 + rng.nextInt(20))));
                 live.get(k).add(id++);
             }
-            out.add(new MarketEvent(i, new RealMarketEvent.Modify(ts, id - 1, p + 3, 4)));
+            out.add(new MarketEvent(i, new RealMarketEvent.Modify(ts, id - 1, p + 3 + gap, 4)));
             Side aggressor = rng.nextInt(10) == 0 ? null : rng.nextBoolean() ? Side.BUY : Side.SELL;
             out.add(new MarketEvent(i, new RealMarketEvent.Trade(ts, aggressor, p + rng.nextInt(-2, 3), 1 + rng.nextInt(12))));
         }

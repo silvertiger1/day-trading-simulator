@@ -1,6 +1,7 @@
 package com.silvertiger.tradesim.live;
 
 import com.silvertiger.tradesim.account.AccountSnapshot;
+import com.silvertiger.tradesim.account.Mark;
 import com.silvertiger.tradesim.account.TradingSession;
 import com.silvertiger.tradesim.accounting.InstrumentSpec;
 import com.silvertiger.tradesim.accounting.PositionLot;
@@ -379,10 +380,12 @@ public final class LiveAccount implements AutoCloseable {
         BookView book = run.book(i);
         List<AccountView.Trade> trades = run.recentTrades(i).stream().map(t -> new AccountView.Trade(t.tsNanos() / 1_000_000,
                 t.aggressor() == null ? null : t.aggressor().name(), t.priceTicks(), t.qty())).toList();
+        Mark mark = run.session(i).mark();
         BigDecimal tick = i.tickSize().stripTrailingZeros();
         return new AccountView.Instrument(i.symbol(), tick.toPlainString(), Math.max(2, tick.scale()), i.tickValueCents(),
                 trades.isEmpty() ? null : trades.get(0).price(), levels(book, Side.BUY), levels(book, Side.SELL),
-                run.session(i).positionQty(), averageEntry(run.openLots(i)), closingPositions.contains(i), trades);
+                run.session(i).positionQty(), averageEntry(run.openLots(i)),
+                mark.ticks(), mark.basis(), closingPositions.contains(i), trades);
     }
 
     private static List<AccountView.Level> levels(BookView book, Side side) {

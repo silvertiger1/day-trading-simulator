@@ -7,6 +7,7 @@ import com.silvertiger.tradesim.persistence.AccountSetup;
 import com.silvertiger.tradesim.persistence.Database;
 import com.silvertiger.tradesim.persistence.LatencySettings;
 import com.silvertiger.tradesim.persistence.MarketEvent;
+import com.silvertiger.tradesim.persistence.ResumeMismatchException;
 import com.silvertiger.tradesim.persistence.SimulationRun;
 import com.silvertiger.tradesim.persistence.SimulationStore;
 import com.silvertiger.tradesim.persistence.SimulationStore.MarketDataSet;
@@ -90,7 +91,11 @@ public final class LiveSessions implements AutoCloseable {
         if (already != null && !already.isStopped()) return already;
         SavedAccount saved = store.accounts().stream().filter(a -> a.id() == accountId).findFirst()
                 .orElseThrow(() -> new Refused("There is no account " + accountId));
-        return live(store.resume(accountId), saved.name(), saved.data());
+        try {
+            return live(store.resume(accountId), saved.name(), saved.data());
+        } catch (ResumeMismatchException e) {
+            throw new Refused("Can't open this session: " + e.getMessage());
+        }
     }
 
     public synchronized LiveAccount get(long accountId) {

@@ -25,7 +25,7 @@ import java.util.List;
 public final class Database {
 
     /** In order. Add new migrations to the end. */
-    private static final List<String> MIGRATIONS = List.of("V1__initial_schema.sql");
+    private static final List<String> MIGRATIONS = List.of("V1__initial_schema.sql", "V2__fair_prices_and_partial_liquidation.sql");
     private static final long MIGRATION_LOCK = 7_241_990_331L;
 
     private Database() { }

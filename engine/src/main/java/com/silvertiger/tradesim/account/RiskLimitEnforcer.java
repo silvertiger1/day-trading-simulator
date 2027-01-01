@@ -33,8 +33,13 @@ final class RiskLimitEnforcer {
 
     RiskLimitEnforcer(RiskLimits limits) { this.limits = limits; }
 
-    /** Returns why the order must be refused, or empty if it may go. */
-    Optional<String> check(Side side, long qty, Exposure now, int openOrders, MarginSpec margin, AccountSnapshot account) {
+    /**
+     * Returns why the order must be refused, or empty if it may go.
+     *
+     * @param unpriceable why the account can't take on new risk at the moment, if it can't
+     */
+    Optional<String> check(Side side, long qty, Exposure now, int openOrders, MarginSpec margin, AccountSnapshot account,
+                           Optional<String> unpriceable) {
         if (qty > limits.maxOrderSize()) {
             return Optional.of("order size " + qty + " exceeds the limit of " + limits.maxOrderSize());
         }
@@ -45,6 +50,7 @@ final class RiskLimitEnforcer {
         long after = now.plus(side, qty).worstCase();
         if (after <= before) return Optional.empty();
 
+        if (unpriceable.isPresent()) return unpriceable;
         if (account.dailyLossLocked()) {
             return Optional.of("daily loss limit reached: only orders that reduce risk are accepted");
         }

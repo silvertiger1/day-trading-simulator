@@ -450,6 +450,18 @@ public final class MatchingEngine {
         });
     }
 
+    /** What an incoming order could still take from {@code side} at this instant, best price first. */
+    public List<PriceLevel> takeable(Side side) {
+        List<PriceLevel> out = new ArrayList<>();
+        Map<Long, Long> taken = takenMap(side);
+        for (Iterator<PriceLevel> it = book.levelsFromBest(side); it.hasNext(); ) {
+            PriceLevel l = it.next();
+            long left = l.qty() - taken.getOrDefault(l.priceTicks(), 0L);
+            if (left > 0) out.add(new PriceLevel(l.priceTicks(), left));
+        }
+        return out;
+    }
+
     public Long lastTradePrice() {
         return lastTradePrice;
     }

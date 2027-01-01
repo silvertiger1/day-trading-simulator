@@ -51,7 +51,7 @@ final class TestDatabase implements AutoCloseable {
     /** Every saved row of an account except its own id and save bookkeeping, in a fixed order. */
     List<String> everythingSavedFor(long accountId) throws SQLException {
         List<String> all = new ArrayList<>(rows("SELECT event_cursor, command_count, finished, cash_cents, realized_pnl_cents,"
-                + " fees_cents, unrealized_pnl_cents, margin_used_cents FROM account WHERE id = " + accountId));
+                + " fees_cents, unrealized_pnl_cents, margin_used_cents, margin_reserved_cents FROM account WHERE id = " + accountId));
         for (String table : List.of("simulated_order", "account_command", "simulated_fill", "position_lot",
                 "fill_lot_consumption", "portfolio_position", "margin_call")) {
             for (String row : rows("SELECT to_jsonb(t) - 'account_id' FROM " + table + " t WHERE account_id = " + accountId

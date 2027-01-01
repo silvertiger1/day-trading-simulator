@@ -82,6 +82,12 @@ public final class L3Book implements ReplayBook {
     }
 
     @Override
+    public Long bestPrice(Side side) {
+        NavigableMap<Long, LinkedHashMap<Long, RealOrder>> map = sideMap(side);
+        return map.isEmpty() ? null : map.firstKey();
+    }
+
+    @Override
     public long sizeAt(Side side, long priceTicks) {
         LinkedHashMap<Long, RealOrder> level = sideMap(side).get(priceTicks);
         return level == null ? 0 : total(level);

@@ -20,7 +20,7 @@ class DatabaseTest {
     void migratingTwiceIsHarmlessAndEditedMigrationsAreRefused() throws SQLException {
         try (TestDatabase db = new TestDatabase()) {
             Database.migrate(db.dataSource);
-            assertEquals(1, db.count("SELECT count(*) FROM schema_migration"));
+            assertEquals(2, db.count("SELECT count(*) FROM schema_migration"));
             db.sql("UPDATE schema_migration SET checksum = 'something else'");
             assertThrows(IllegalStateException.class, () -> Database.migrate(db.dataSource));
         }

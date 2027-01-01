@@ -168,6 +168,21 @@ public final class PositionLedger {
         return sum;
     }
 
+    /**
+     * The same at a price given in half ticks. On a contract whose half tick isn't a whole number of cents (6E), an odd
+     * half cent is rounded down, against the trader.
+     */
+    public long unrealizedPnlCentsAtHalfTicks(long accountId, InstrumentSpec instrument, long markHalfTicks) {
+        Position p = positions.get(new Key(accountId, instrument.id()));
+        if (p == null) return 0;
+        long sum = 0; // in half ticks x contracts
+        for (Lot l : p.lots) {
+            long move = Math.subtractExact(markHalfTicks, Math.multiplyExact(2, l.entryPriceTicks));
+            sum = Math.addExact(sum, Math.multiplyExact(p.side == PositionSide.LONG ? move : -move, l.qtyRemaining));
+        }
+        return Math.floorDiv(Math.multiplyExact(sum, instrument.tickValueCents()), 2);
+    }
+
     /** Quantity-weighted entry price of the open lots, for display only. Empty when flat. */
     public Optional<BigDecimal> averageEntryPrice(long accountId, InstrumentSpec instrument) {
         Position p = positions.get(new Key(accountId, instrument.id()));

@@ -234,7 +234,8 @@ function cell(className, side) {
 function drawLadder(i, over) {
   const bids = new Map(i.bids.map(l => [l.price, l.qty])), asks = new Map(i.asks.map(l => [l.price, l.qty]));
   const bid = i.bids[0]?.price, ask = i.asks[0]?.price;
-  const middle = bid !== undefined && ask !== undefined ? Math.floor((bid + ask) / 2) : bid ?? ask ?? i.last ?? 0;
+  let middle = bid !== undefined && ask !== undefined ? Math.floor((bid + ask) / 2) : bid ?? ask ?? i.last ?? 0;
+  if (ask - bid > ROWS - 4) middle = i.position < 0 ? ask : bid; // too wide to show both, so show where you would close
   if (!(i.symbol in centre) || Math.abs(centre[i.symbol] - middle) > 4) centre[i.symbol] = middle;
   const most = Math.max(1, ...bids.values(), ...asks.values());
   const mine = {};
@@ -314,7 +315,7 @@ function drawOrders(over) {
     $('finished').replaceChildren(...finished.map(o => {
       const li = el('li');
       const word = { FILLED: 'Filled', CANCELED: 'Cancelled', REJECTED: 'Refused', EXPIRED: 'Expired' }[o.status];
-      li.append(el('span', '', `${o.broker ? 'Broker closed your position. ' : ''}${word}: ${describe(o)}`));
+      li.append(el('span', '', `${o.broker ? 'Margin call. ' : ''}${word}: ${describe(o)}`));
       const why = o.status === 'FILLED' || o.reason === 'user cancel' ? '' : priceInWords(o);
       const part = o.filled > 0 && o.filled < o.qty ? `${o.filled} of ${o.qty} filled. ` : '';
       if (part || why) li.append(el('small', '', part + why));
@@ -335,15 +336,24 @@ function status(o) {
   return some + 'Waiting for the stop price';
 }
 
+// Nothing to say while the price is an ordinary one.
+const VALUED = {
+  MID: () => '',
+  HELD: () => 'The spread has just widened. Using the last normal price for a few seconds.',
+  CLOSING_PRICE: side => `The spread is still wide. Valued at the best ${side}, where you could close now.`,
+  NO_PRICE: side => `There are no ${side}s, so you can\u2019t close or add risk. Valued at the last price there was.`,
+};
+
 function drawMoney(i, over) {
   const m = view.money;
   const size = Math.abs(i.position);
   setText($('position'), size === 0 ? `No ${i.symbol} position` : `${i.position > 0 ? 'Long' : 'Short'} ${size} ${i.symbol}`);
-  if (size === 0 || i.last === null) {
+  setText($('valued'), size === 0 ? '' : VALUED[i.markBasis](i.position > 0 ? 'bid' : 'offer'));
+  if (size === 0) {
     setText($('open'), '');
     $('open').classList.remove('neg');
   } else {
-    const cents = Math.round((i.last - i.averageEntry) * i.position * i.tickValue);
+    const cents = Math.round((i.mark - i.averageEntry) * i.position * i.tickValue);
     setText($('open'), `from ${(i.averageEntry * Number(i.tickSize)).toFixed(i.decimals)}, now ${cents > 0 ? '+' : ''}${dollars.format(cents / 100)}`);
     $('open').classList.toggle('neg', cents < 0);
   }

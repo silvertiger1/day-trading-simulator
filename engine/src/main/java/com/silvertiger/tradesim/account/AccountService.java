@@ -1,5 +1,6 @@
 package com.silvertiger.tradesim.account;
 
+import com.silvertiger.tradesim.account.Mark.Basis;
 import com.silvertiger.tradesim.accounting.BookedFill;
 import com.silvertiger.tradesim.accounting.InstrumentSpec;
 import com.silvertiger.tradesim.accounting.PositionLedger;
@@ -7,6 +8,7 @@ import com.silvertiger.tradesim.matching.CausalityViolationException;
 import com.silvertiger.tradesim.matching.LatencyModel;
 import com.silvertiger.tradesim.matching.Side;
 import com.silvertiger.tradesim.matching.SimOrder;
+import com.silvertiger.tradesim.matching.market.PriceLevel;
 import com.silvertiger.tradesim.matching.market.ReplayBook;
 
 import java.util.ArrayList;
@@ -23,9 +25,13 @@ import java.util.Set;
  * <p><b>One clock.</b> All sessions share one replay clock, because margin compares positions at the same moment.
  * Events and orders across every session must arrive in time order; going backwards throws.
  *
- * <p><b>Margin calls.</b> When equity is below maintenance margin, the position with the largest unrealised loss is
- * closed at market, then the next, until the account is back above it. The check runs between instants, never in the
- * middle of one, so a liquidation can't take liquidity that the trade which caused it had already used.
+ * <p><b>Margin calls.</b> When equity is below maintenance margin, just enough of the position with the largest unrealised
+ * loss is closed at market to bring the account back above it with a small buffer, then the next position if that wasn't
+ * enough. The check runs between instants, never in the middle of one, so a liquidation can't take liquidity that the
+ * trade which caused it had already used.
+ *
+ * <p><b>Fair prices.</b> Open P&L uses each instrument's {@link Mark}. A position isn't closed while its price is being
+ * held, since that is a sign the book is momentarily thin, or while there is nobody to close against.
  *
  * <p>Not thread-safe: one thread drives an account.
  */
@@ -58,13 +64,18 @@ public final class AccountService {
     /** @param feeCentsPerContract commission plus exchange fees, charged per contract on every fill, both ways */
     public TradingSession openSession(InstrumentSpec instrument, MarginSpec margin, long feeCentsPerContract,
                                       ReplayBook book, LatencyModel latency) {
+        return openSession(instrument, margin, MarkRules.defaultFor(instrument), feeCentsPerContract, book, latency);
+    }
+
+    public TradingSession openSession(InstrumentSpec instrument, MarginSpec margin, MarkRules markRules, long feeCentsPerContract,
+                                      ReplayBook book, LatencyModel latency) {
         if (feeCentsPerContract < 0) throw new IllegalArgumentException("fee must be >= 0");
         for (TradingSession s : sessions) {
             if (s.instrument().id() == instrument.id()) {
                 throw new IllegalStateException("account " + id + " already has a session for " + instrument.symbol());
             }
         }
-        TradingSession session = new TradingSession(this, instrument, margin, feeCentsPerContract, book, latency);
+        TradingSession session = new TradingSession(this, instrument, margin, markRules, feeCentsPerContract, book, latency);
         if (clock != Long.MIN_VALUE) session.engine().advanceTo(clock);
         sessions.add(session);
         return session;
@@ -78,6 +89,7 @@ public final class AccountService {
 
     /** End of replay: runs everything still scheduled, then a last margin check. */
     public void finish() {
+        endInstant();
         for (TradingSession s : sessions) {
             s.engine().drainScheduled();
             clock = Math.max(clock, s.engine().clock());
@@ -109,6 +121,8 @@ public final class AccountService {
     // Called by sessions
     // ======================================================================================
 
+    long clock() { return clock; }
+
     static boolean isLiquidation(long orderId) { return orderId < 0; }
 
     AccountListener listener() { return listener; }
@@ -117,9 +131,14 @@ public final class AccountService {
     void advanceTo(long ts) {
         if (ts < clock) throw new CausalityViolationException(ts, clock);
         if (ts == clock) return;
+        endInstant();
         for (TradingSession s : sessions) s.engine().advanceTo(ts);
         clock = ts;
         checkBetweenInstants();
+    }
+
+    private void endInstant() {
+        if (clock != Long.MIN_VALUE) for (TradingSession s : sessions) s.instantEnded(clock);
     }
 
     boolean checkAndSend(TradingSession session, SimOrder order, long ts) {
@@ -131,13 +150,25 @@ public final class AccountService {
 
         updateDailyLossLock();
         Optional<String> refusal = risk.check(order.side(), order.qty(), session.exposure(), openOrders(),
-                session.margin(), snapshot());
+                session.margin(), snapshot(), unpriceable(session, order.side()));
         if (refusal.isPresent()) {
             session.engine().reject(order, ts, refusal.get());
             return false;
         }
         session.send(order, ts);
         return true;
+    }
+
+    /** Why new risk can't be taken on: somewhere there would be no price to value it at, or to get out at. */
+    private Optional<String> unpriceable(TradingSession session, Side side) {
+        for (TradingSession s : sessions) {
+            if (s.positionQty() != 0 && s.mark().basis() == Basis.NO_PRICE) {
+                return Optional.of("nobody is " + (s.positionQty() > 0 ? "bidding for " : "offering ") + s.instrument().symbol()
+                        + ", so your position can't be valued: only orders that reduce risk are accepted");
+            }
+        }
+        return session.couldClose(side) ? Optional.empty() : Optional.of("nobody is "
+                + (side == Side.BUY ? "bidding for " : "offering ") + session.instrument().symbol() + ", so you couldn't get out again");
     }
 
     void onBooked(BookedFill booked, long feeCents) {
@@ -152,27 +183,66 @@ public final class AccountService {
 
     private void checkBetweenInstants() {
         updateDailyLossLock();
-        Set<TradingSession> tried = new HashSet<>(); // a thin book may not fill it all; try again next instant
-        while (true) {
-            AccountSnapshot a = snapshot();
-            if (a.equityCents() >= a.maintenanceMarginCents()) break;
-            Optional<TradingSession> worst = sessions.stream()
-                    .filter(s -> s.positionQty() != 0 && !tried.contains(s))
-                    .min(Comparator.comparingLong(TradingSession::unrealizedPnlCents));
-            if (worst.isEmpty()) break;
-            tried.add(worst.get());
-            liquidate(worst.get(), a);
+        AccountSnapshot a = snapshot();
+        if (a.equityCents() < a.maintenanceMarginCents()) {
+            Set<TradingSession> tried = new HashSet<>(); // a thin book may not fill it all; try again next instant
+            long shortfall;
+            while ((shortfall = safeEquityCents() - equityCents()) > 0) {
+                Optional<TradingSession> worst = sessions.stream()
+                        .filter(s -> !tried.contains(s) && canLiquidate(s))
+                        .min(Comparator.comparingLong(TradingSession::unrealizedPnlCents));
+                if (worst.isEmpty()) break;
+                tried.add(worst.get());
+                liquidate(worst.get(), shortfall);
+            }
         }
         updateDailyLossLock();
     }
 
-    private void liquidate(TradingSession s, AccountSnapshot a) {
+    private static boolean canLiquidate(TradingSession s) {
+        if (s.positionQty() == 0) return false;
+        Basis basis = s.mark().basis();
+        return (basis == Basis.MID || basis == Basis.CLOSING_PRICE)
+                && !s.engine().takeable(MarkPrice.closingAgainst(s.positionQty())).isEmpty();
+    }
+
+    private void liquidate(TradingSession s, long shortfall) {
+        AccountSnapshot a = snapshot();
+        Mark mark = s.mark();
+        long qty = s.positionQty(), close = contractsToClose(s, mark, shortfall);
         // Working orders go first: they could reopen the position, or block the liquidation as a self-trade.
         s.cancelAllImmediately(clock, "margin call");
-        long qty = s.positionQty();
         long orderId = nextLiquidationId--;
-        listener.onMarginCall(new MarginCall(clock, s.instrument(), qty, a.equityCents(), a.maintenanceMarginCents(), orderId));
-        s.send(SimOrder.market(orderId, id, qty > 0 ? Side.SELL : Side.BUY, Math.abs(qty)), clock);
+        listener.onMarginCall(new MarginCall(clock, s.instrument(), qty, close, mark, a.equityCents(), a.maintenanceMarginCents(), orderId));
+        s.send(SimOrder.market(orderId, id, qty > 0 ? Side.SELL : Side.BUY, close), clock);
+    }
+
+    /**
+     * The fewest contracts that make up the shortfall. Closing one frees its margin but costs a fee and the difference
+     * between the mark and the price it really fills at, which gets worse further into the book. Contracts that would cost
+     * more than they free are left for the next instant.
+     */
+    private static long contractsToClose(TradingSession s, Mark mark, long shortfallCents) {
+        long position = s.positionQty(), left = Math.abs(position), close = 0;
+        long freed = Math.subtractExact(s.margin().safeCents(), s.feeCentsPerContract());
+        long shortfall = Math.multiplyExact(2, shortfallCents); // half cents, to match a mark in half ticks
+        for (PriceLevel level : s.engine().takeable(MarkPrice.closingAgainst(position))) {
+            long slip = Math.abs(2 * level.priceTicks() - mark.halfTicks()) * s.instrument().tickValueCents();
+            long gain = 2 * freed - slip;
+            if (gain <= 0 || left == 0 || shortfall <= 0) break;
+            long take = Math.min(Math.min(left, level.qty()), Math.ceilDiv(shortfall, gain));
+            close += take;
+            left -= take;
+            shortfall -= Math.multiplyExact(take, gain);
+        }
+        return close > 0 ? close : Math.abs(position); // no contract is worth closing alone, so there is no gentler way out
+    }
+
+    /** What a margin call aims for: maintenance margin and the buffer on everything still open. */
+    private long safeEquityCents() {
+        long sum = 0;
+        for (TradingSession s : sessions) sum = Math.addExact(sum, Math.multiplyExact(Math.abs(s.positionQty()), s.margin().safeCents()));
+        return sum;
     }
 
     private void updateDailyLossLock() {

@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.silvertiger.tradesim</groupId>
         <artifactId>day-trading-simulator</artifactId>
-        <version>0.6.0-SNAPSHOT</version>
+        <version>0.7.0-SNAPSHOT</version>
     </parent>
 
     <artifactId>live</artifactId>
@@ -71,7 +71,7 @@
                     <parameters>true</parameters>
                 </configuration>
             </plugin>
-            <!-- One jar with everything in it: java -jar live/target/live-0.6.0-SNAPSHOT.jar -->
+            <!-- One jar with everything in it: java -jar live/target/live-0.7.0-SNAPSHOT.jar -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

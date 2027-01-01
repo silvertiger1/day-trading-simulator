@@ -176,3 +176,6 @@ dl .big dd { font-size: 22px; font-weight: 600; line-height: 1.2; }
   #clock { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .queue .ahead { transition: none; } }
+
+#valued { margin: 0 0 10px; }
+#valued:empty { display: none; }

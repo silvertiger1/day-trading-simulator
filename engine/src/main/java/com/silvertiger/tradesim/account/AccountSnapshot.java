@@ -6,7 +6,7 @@ package com.silvertiger.tradesim.account;
  * @param cashCents              starting cash + realised P&L - fees
  * @param realizedPnlCents       trading P&L before fees
  * @param feesCents              commissions and exchange fees paid so far
- * @param unrealizedPnlCents     open positions at the last traded price
+ * @param unrealizedPnlCents     open positions at their {@link Mark}
  * @param marginUsedCents        initial margin held by open positions
  * @param marginReservedCents    extra initial margin held in case working orders fill
  * @param maintenanceMarginCents equity below this triggers a margin call

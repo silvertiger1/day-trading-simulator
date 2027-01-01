@@ -47,8 +47,17 @@ your browser. The tests use synthetic data; the importer has also been checked o
 - Orders are refused before they are sent if they break a limit: buying power, order size, position size, number of open
   orders, or daily loss.
 - Orders that can't increase your risk pass the margin, position and daily-loss checks, so you can always get out.
-- Margin calls: when equity falls below maintenance margin, the largest losing position is closed at market, then the
-  next, until the account is safe.
+- A fair price for open positions, so one odd trade can't cause a margin call and a real crash still does:
+
+  | Order book | Price used for open P&L and margin |
+  |---|---|
+  | Normal spread | Halfway between best bid and best offer |
+  | Spread too wide, first 3 seconds | The last normal price |
+  | Still too wide after that | Best bid if you're long, best offer if you're short |
+  | Nobody to close against | The last known price, and orders that add risk are refused |
+
+- Partial margin calls: when equity falls below maintenance margin, only as many contracts are closed as it takes to get
+  back above it with a small buffer. The largest losing position goes first.
 - Commissions and fees are charged per contract and reported separately from trading P&L.
 
 **Saving and resuming** (`persistence`, optional, needs PostgreSQL)
@@ -56,7 +65,7 @@ your browser. The tests use synthetic data; the importer has also been checked o
 - Stop the program and pick up later exactly where you left off, including your place in every queue.
 - Each save is one transaction, so a crash loses only the work since the last save and never leaves half of one.
 - Orders, fills, tax lots, margin calls and account balances are ordinary tables you can query with SQL.
-- Resuming replays the saved inputs and compares the outcome with the saved results. If history was edited, or the
+- Resuming replays the saved inputs and compares the outcome, margin included, with the saved results. If history was edited, or the
   engine's rules changed, it refuses to continue.
 - Two programs can't overwrite each other's saves.
 
@@ -67,6 +76,7 @@ your browser. The tests use synthetic data; the importer has also been checked o
 - Treats the several records of one market event as a single moment, so you can never trade on a half-updated book.
 - Refuses files that would give wrong queue positions, and says why. Reports lost packets and contradictory records.
 - Names the exact contract, and warns if trading is about to move to the next one.
+- A `spreads` command that shows how wide the market gets, for how long, and how the margin rules would treat it.
 - A replay command that joins the real queue every five seconds and times how long fills take.
 
 **Bridge** (`pit-bridge`, optional) connects the engine to my
@@ -81,7 +91,7 @@ Needs JDK 21+, Maven 3.9+ and Docker. The first build downloads Spring Boot, so 
 ```bash
 docker compose up -d --wait
 mvn -Pdatabase package
-java -jar live/target/live-0.6.0-SNAPSHOT.jar
+java -jar live/target/live-0.7.0-SNAPSHOT.jar
 ```
 
 When it says `Started LiveApplication`, open http://localhost:8080 and choose **Practice market**. Data sets you have
@@ -112,18 +122,29 @@ Position -1 ES, realised -$112.50, unrealised +$25.00 at 6000.25
 
 Fill #3 is a stop at 6001.00. The trade that triggered it also took the last 6001.00 bid, so it filled one tick lower.
 
-`MarginCallDemo` (same command, different class name) trades ES and CL from one account until it gets a margin call.
+`MarginCallDemo` (same command, different class name) ignores an odd trade, rides out a gap, then closes one contract of two.
 Prices, margins and fees are invented:
 
 ```
 Filled   BUY  2 ES @ 6000.00   trading P&L $0.00
 Filled   BUY  2 CL @ 70.00   trading P&L $0.00
-  equity $4,991.00   buying power $991.00   maintenance $3,200.00   fees $9.00
-REJECTED BUY 2   insufficient buying power: needs $2000.00, has $991.00
-  equity $2,491.00   buying power -$1,509.00   maintenance $3,200.00   fees $9.00
-MARGIN CALL   equity $2,491.00 is below $3,200.00: closing +2 ES
-Filled   SELL 2 ES @ 5974.75   trading P&L -$2,525.00
-  equity $2,461.50   buying power $461.50   maintenance $1,600.00   fees $13.50
+  ES valued at 5999.875 (MID)
+  equity $4,968.50   buying power $968.50   maintenance $3,200.00   fees $9.00
+REJECTED BUY 2   insufficient buying power: needs $2000.00, has $968.50
+
+One odd ES trade at 5500.00. The order book hasn't moved.
+  ES valued at 5999.875 (MID)
+  equity $4,968.50   buying power $968.50   maintenance $3,200.00   fees $9.00
+
+The ES bids drop to 5978.00 and the offers stay where they are.
+  ES valued at 5999.875 (HELD)
+  equity $4,968.50   buying power $968.50   maintenance $3,200.00   fees $9.00
+
+Three seconds later they still haven't come back.
+MARGIN CALL   equity $2,781.00 is below $3,200.00: closing 1 of +2 ES
+Filled   SELL 1 ES @ 5978.00   trading P&L -$1,100.00
+  ES valued at 5978.00 (CLOSING_PRICE)
+  equity $2,778.75   buying power -$221.25   maintenance $2,400.00   fees $11.25
 ```
 
 ### With the database
@@ -133,21 +154,23 @@ Needs Docker. This starts PostgreSQL on port 5433, runs the database tests, then
 ```bash
 docker compose up -d --wait
 mvn -Pdatabase package
-java -jar persistence/target/persistence-0.6.0-SNAPSHOT.jar
-java -jar persistence/target/persistence-0.6.0-SNAPSHOT.jar
+java -jar persistence/target/persistence-0.7.0-SNAPSHOT.jar
+java -jar persistence/target/persistence-0.7.0-SNAPSHOT.jar
 ```
 
 The second run is a new program that finds the account and carries on:
 
 ```
 Second run: account found in the database and resumed
-  market events replayed 3   cash $4,995.50   fees $4.50   realised P&L $0.00
+  market events replayed 4   cash $4,995.50   fees $4.50   realised P&L $0.00
   holding LONG 2 ES from 6000.00
   working SELL 2 ES at 6002.00, 18 contracts ahead in the queue
 Replaying the rest of the market...
-  market events replayed 5   cash $5,191.00   fees $9.00   realised P&L $200.00
+  market events replayed 6   cash $5,191.00   fees $9.00   realised P&L $200.00
   flat, no working orders
 ```
+
+Accounts saved by version 0.6.0 or earlier used different margin rules. They stay in the database, but can't be carried on.
 
 `docker compose down` stops the database and keeps the data; `docker compose down -v` deletes it. To use a different
 database, set `TRADESIM_DB_URL`, `TRADESIM_DB_USER` and `TRADESIM_DB_PASSWORD`.
@@ -159,10 +182,11 @@ In Git Bash or any Unix shell, this asks for your API key without showing it, an
 
 ```bash
 read -rsp "Databento key: " DATABENTO_API_KEY && export DATABENTO_API_KEY
-alias mdt='java -jar market-data/target/market-data-0.6.0-SNAPSHOT.jar'
+alias mdt='java -jar market-data/target/market-data-0.7.0-SNAPSHOT.jar'
 mdt cost ES 2026-11-17T00:00 2026-11-17T00:10
 mdt download ES 2026-11-17T00:00 2026-11-17T00:10 --max-cost 1.00
 mdt import es-nov-17 ES=data/ES-2026-11-17.csv
+mdt spreads es-nov-17 ES
 mdt replay es-nov-17 ES
 ```
 
@@ -181,15 +205,19 @@ mvn -Ppit-bridge test
 
 ## How it is tested
 
-121 JUnit tests: 72 in `engine`, 12 in `pit-bridge`, 10 in `persistence`, 12 in `market-data`, 15 in `live`. The ones that carry the most weight:
+137 JUnit tests: 84 in `engine`, 12 in `pit-bridge`, 12 in `persistence`, 13 in `market-data`, 16 in `live`. The ones that carry the most weight:
 
 - **P&L reconciliation.** 100,000 random fills across the five contracts. After every fill, the ledger must agree with
   two calculations that share none of its logic: a cash-flow total, and a slow queue that matches one contract at a time.
-- **Account reconciliation.** 200 random accounts trade all five contracts, with 81 margin calls. After every step, equity
-  must match raw money in and out, and no position may stay under-margined past the moment it happens.
+- **Account reconciliation.** 200 random accounts trade all five contracts while spreads blow out and bids vanish. After
+  every step, equity must match raw money in and out. Each of the 1,249 margin calls is checked by a second, slower version
+  of the rules, which tries every number of contracts to confirm that no fewer would have done.
+- **Killed mid-save.** A separate program is stopped halfway through a save, once for each of the seven tables it writes to,
+  and killed there by the operating system. Nothing half-written may survive. It is also killed at five random moments, and
+  the finished account must match one that was never interrupted, row for row. Suggested by Shahryar Yeganeh.
 - **Full replay.** 200,000 synthetic order-book messages with a random trader using all seven order types under
   latency. It produces 4,250 fills and 785 reversals, reconciled after each fill, and a second run must match exactly.
-- **Crash and resume.** An account is saved, abandoned mid-trade and resumed 30 times. All 7,874 rows it leaves behind must
+- **Crash and resume.** An account is saved, abandoned mid-trade and resumed 41 times. All 10,045 rows it leaves behind must
   be identical to those of an account that was never interrupted.
 - **Many orders at once.** 1,600 orders from 32 threads race for enough margin to back four. Exactly four must be accepted.
   The question came up in a discussion with the author of [Open Exchange](https://github.com/openexch).
@@ -218,6 +246,11 @@ market events ──────────────────────
 - **The position is derived** from open lots. It is never a separate number that could drift.
 - **Margin uses the worst case**: the largest position your working orders could create. A stop-loss and a take-profit on
   the same position cost nothing extra.
+- **Prices come from the order book, not the last trade.** The time limit on holding a price was suggested by
+  [Ziya Emre Bulutlar](https://github.com/openexch): in a real crash the spread stays wide, and a frozen price would hide it.
+  The limit runs on market time, so a replay gives the same result at any speed.
+- **Nothing is sold into a momentary gap.** While a position's price is being held, a margin call leaves that position alone.
+- **A margin call cancels your orders in that instrument**, including stops. A stop for the old size could open a new position.
 - **Losses count straight away.** Buying power is based on equity, including open profit and loss, not cash alone.
 - **Inputs are the record; results are checked against them.** The market events and your orders are enough to rebuild
   everything else. Restoring a snapshot instead would lose queue positions and orders in flight.
@@ -233,6 +266,7 @@ market events ──────────────────────
 - [x] 4. PostgreSQL persistence: save, resume and audit
 - [x] 5. Import and replay of CME data from Databento
 - [x] 6. Spring Boot service with live updates over WebSockets, and a trading screen
+- [x] 7. Fair prices for margin, partial margin calls, and a crash test that really kills the program
 - [ ] Later: price charts, news summaries, a trading glossary and tutor chatbot
 
 ## Libraries

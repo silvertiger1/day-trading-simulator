@@ -1,5 +1,6 @@
 package com.silvertiger.tradesim.live;
 
+import com.silvertiger.tradesim.account.Mark;
 import com.silvertiger.tradesim.live.AccountView.State;
 import com.silvertiger.tradesim.live.LiveAccount.Outcome;
 import com.silvertiger.tradesim.matching.OrderType;
@@ -246,6 +247,17 @@ class LiveAccountTest {
         assertEquals(State.FINISHED, sessions.resume(a.accountId()).latest().state());
         LiveAccount next = sessions.start(LiveSessions.PRACTICE);
         assertEquals("practice-market 2", next.latest().name());
+    }
+
+    @Test
+    void sessionsFromOlderRulesSayWhyTheyCantBeOpened() throws Exception {
+        LiveAccount a = sessions.start(LiveSessions.PRACTICE);
+        assertEquals(Mark.Basis.MID, a.latest().instruments().get(0).markBasis());
+        sessions.close();
+        db.sql("UPDATE account SET rules_version = 1");
+        sessions = newSessions();
+        assertEquals(1, sessions.accounts().size(), "still listed");
+        assertTrue(assertThrows(Refused.class, () -> sessions.resume(a.accountId())).getMessage().contains("different margin rules"));
     }
 
     @Test

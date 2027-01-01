@@ -95,8 +95,8 @@ public final class SimulationRun {
             instruments.put(s.instrument().id(), s.instrument());
             L3Book book = new L3Book();
             books.put(s.instrument().id(), book);
-            sessions.put(s.instrument().id(), account.openSession(s.instrument(), s.margin(), s.feeCentsPerContract(),
-                    book, s.latency().toModel()));
+            sessions.put(s.instrument().id(), account.openSession(s.instrument(), s.margin(), s.markRules(),
+                    s.feeCentsPerContract(), book, s.latency().toModel()));
         }
     }
 
@@ -316,7 +316,7 @@ public final class SimulationRun {
         AccountSnapshot a = snapshot();
         try (PreparedStatement ps = c.prepareStatement("UPDATE account SET event_cursor = ?, command_count = ?, finished = ?,"
                 + " version = version + 1, cash_cents = ?, realized_pnl_cents = ?, fees_cents = ?, unrealized_pnl_cents = ?,"
-                + " margin_used_cents = ?, saved_at = now() WHERE id = ? AND version = ?")) {
+                + " margin_used_cents = ?, margin_reserved_cents = ?, saved_at = now() WHERE id = ? AND version = ?")) {
             ps.setLong(1, eventCursor);
             ps.setLong(2, commandCount);
             ps.setBoolean(3, finished);
@@ -325,8 +325,9 @@ public final class SimulationRun {
             ps.setLong(6, a.feesCents());
             ps.setLong(7, a.unrealizedPnlCents());
             ps.setLong(8, a.marginUsedCents());
-            ps.setLong(9, accountId);
-            ps.setLong(10, version);
+            ps.setLong(9, a.marginReservedCents());
+            ps.setLong(10, accountId);
+            ps.setLong(11, version);
             if (ps.executeUpdate() != 1) {
                 throw new IllegalStateException("account " + accountId + " was saved by another program since it was loaded here");
             }
@@ -454,11 +455,12 @@ public final class SimulationRun {
     }
 
     private void saveMarginCalls(Connection c) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("INSERT INTO margin_call VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+        try (PreparedStatement ps = c.prepareStatement("INSERT INTO margin_call VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
             for (MarginCall m : newMarginCalls) {
                 long[] v = {accountId, m.liquidationOrderId(), m.instrument().id(), m.tsNanos(), m.positionQty(),
-                        m.equityCents(), m.maintenanceMarginCents()};
+                        m.equityCents(), m.maintenanceMarginCents(), m.closeQty(), m.mark().halfTicks()};
                 for (int i = 0; i < v.length; i++) ps.setLong(i + 1, v[i]);
+                ps.setString(v.length + 1, m.mark().basis().name());
                 ps.addBatch();
             }
             ps.executeBatch();
@@ -527,7 +529,7 @@ public final class SimulationRun {
         };
     }
 
-    /** Compares the rebuilt account with every saved result: money, orders, fills and open lots. */
+    /** Compares the rebuilt account with every saved result: money, margin, orders, fills and open lots. */
     private void verify(Connection c) throws SQLException {
         AccountSnapshot a = snapshot();
         try (PreparedStatement ps = c.prepareStatement("SELECT * FROM account WHERE id = ?")) {
@@ -539,6 +541,8 @@ public final class SimulationRun {
                 expect("realised P&L", rs.getLong("realized_pnl_cents"), a.realizedPnlCents());
                 expect("fees", rs.getLong("fees_cents"), a.feesCents());
                 expect("unrealised P&L", rs.getLong("unrealized_pnl_cents"), a.unrealizedPnlCents());
+                expect("margin in use", rs.getLong("margin_used_cents"), a.marginUsedCents());
+                expect("margin held for orders", rs.getLong("margin_reserved_cents"), a.marginReservedCents());
             }
         }
         try (PreparedStatement ps = c.prepareStatement("SELECT * FROM simulated_order WHERE account_id = ?")) {

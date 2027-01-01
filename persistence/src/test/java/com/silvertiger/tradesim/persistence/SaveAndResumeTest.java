@@ -37,7 +37,7 @@ class SaveAndResumeTest {
      */
     @Test
     void crashingAndResumingChangesNothing() throws SQLException {
-        long data = store.importMarketData("market", RandomTrading.market(3_000, 5));
+        long data = store.importMarketData("market", RandomTrading.market(4_000, 5));
 
         SimulationRun straight = store.open(RandomTrading.setup("straight"), data);
         RandomTrading.trade(straight, Long.MAX_VALUE);
@@ -126,6 +126,9 @@ class SaveAndResumeTest {
                         "UPDATE simulated_order SET status = '" + status + "' WHERE order_id = 2"},
                 {"UPDATE account SET cash_cents = cash_cents + 100, realized_pnl_cents = realized_pnl_cents + 100",
                         "UPDATE account SET cash_cents = cash_cents - 100, realized_pnl_cents = realized_pnl_cents - 100"},
+                {"UPDATE account SET margin_used_cents = margin_used_cents + 1", "UPDATE account SET margin_used_cents = margin_used_cents - 1"},
+                {"UPDATE account SET margin_reserved_cents = margin_reserved_cents + 1", "UPDATE account SET margin_reserved_cents = margin_reserved_cents - 1"},
+                {"UPDATE session SET mark_hold_nanos = 1, mark_max_spread_ticks = 1", "UPDATE session SET mark_hold_nanos = 30, mark_max_spread_ticks = 4"},
                 {"UPDATE position_lot SET qty_remaining = 1 WHERE lot_id = 1", "UPDATE position_lot SET qty_remaining = 0 WHERE lot_id = 1"},
                 {"UPDATE market_data_event SET price_ticks = price_ticks - 40 WHERE kind = 'TRADE'",
                         "UPDATE market_data_event SET price_ticks = price_ticks + 40 WHERE kind = 'TRADE'"}};
@@ -181,6 +184,16 @@ class SaveAndResumeTest {
         assertThrows(SQLException.class, () -> store.open(RandomTrading.setup("a"), data)); // name taken
         assertThrows(IllegalArgumentException.class, () -> store.resume(12345));
         assertFalse(store.findAccount("nobody").isPresent());
+    }
+
+    @Test
+    void accountsFromOlderRulesAreLeftAloneAndExplained() throws SQLException {
+        long id = tradedAccount();
+        db.sql("UPDATE account SET rules_version = 1");
+        List<String> before = db.everythingSavedFor(id);
+        ResumeMismatchException e = assertThrows(ResumeMismatchException.class, () -> store.resume(id));
+        assertTrue(e.getMessage().contains("\"traded\" was traded in another version"), e.getMessage());
+        assertEquals(before, db.everythingSavedFor(id));
     }
 
     private long tradedAccount() throws SQLException {

@@ -1,6 +1,7 @@
 package com.silvertiger.tradesim.marketdata;
 
 import com.silvertiger.tradesim.account.MarginSpec;
+import com.silvertiger.tradesim.account.MarkRules;
 import com.silvertiger.tradesim.account.RiskLimits;
 import com.silvertiger.tradesim.accounting.CmeInstruments;
 import com.silvertiger.tradesim.accounting.InstrumentSpec;
@@ -47,6 +48,9 @@ public final class MarketDataTool {
               replay NAME [ES]
                   Joins the real queue every five seconds and times how long each fill takes.
 
+              spreads NAME [ES]
+                  Shows how wide the market gets and for how long, and how the margin rules would treat it.
+
             Products: ES, NQ, CL, GC, 6E. Times are UTC, and downloads start at 00:00 on a weekday.
             cost and download read your key from the DATABENTO_API_KEY environment variable.""";
 
@@ -74,6 +78,7 @@ public final class MarketDataTool {
                 case "download" -> download(args);
                 case "import" -> importFiles(args);
                 case "replay" -> replay(args);
+                case "spreads" -> spreads(args);
                 default -> out.println(HELP);
             }
             return 0;
@@ -188,6 +193,18 @@ public final class MarketDataTool {
         out.printf("Joining the %s queue every five seconds through \"%s\" (times are UTC)%n", instrument.symbol(), args[1]);
         new QueueDemo(store.open(setup, data.getAsLong()), instrument, out).play();
         out.println("Saved as account \"" + setup.name() + "\"");
+    }
+
+    private void spreads(String[] args) throws SQLException {
+        require(args.length == 2 || args.length == 3, "use: spreads NAME ES");
+        InstrumentSpec instrument = instrument(args.length == 3 ? args[2] : "ES");
+        Database.migrate(database);
+        SimulationStore store = new SimulationStore(database);
+        OptionalLong data = store.findMarketData(args[1]);
+        require(data.isPresent(), "there is no data set called " + args[1] + ". Import it first");
+        SpreadReport report = new SpreadReport(MarkRules.defaultFor(instrument));
+        store.forEachEvent(data.getAsLong(), instrument, report);
+        report.print(instrument, out);
     }
 
     // ======================================================================================

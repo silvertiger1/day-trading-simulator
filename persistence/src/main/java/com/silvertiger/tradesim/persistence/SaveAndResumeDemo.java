@@ -23,7 +23,7 @@ import static com.silvertiger.tradesim.accounting.CmeInstruments.ES;
  */
 public final class SaveAndResumeDemo {
 
-    private static final String NAME = "save-and-resume-demo";
+    private static final String NAME = "save-and-resume-demo-2";
 
     public static void main(String[] args) throws SQLException {
         DataSource db = Database.fromEnvironment();
@@ -42,7 +42,7 @@ public final class SaveAndResumeDemo {
             System.out.println("Already finished in an earlier run. What was saved:");
         } else if (saved.isEmpty()) {
             System.out.println("First run: opening a new account");
-            run.step();
+            run.stepInstant();
             run.submit(ES, SimOrder.market(1, run.accountId(), Side.BUY, 2));
             run.step();
             run.submit(ES, SimOrder.limit(2, run.accountId(), Side.SELL, 2, 24_008));
@@ -71,6 +71,7 @@ public final class SaveAndResumeDemo {
         OptionalLong existing = store.findMarketData(NAME);
         if (existing.isPresent()) return existing.getAsLong();
         return store.importMarketData(NAME, List.of(
+                new MarketEvent(ES, new Add(1, 3, Side.BUY, 23_999, 5)),    // 5999.75 bid
                 new MarketEvent(ES, new Add(1, 1, Side.SELL, 24_000, 5)),   // 6000.00 offered
                 new MarketEvent(ES, new Add(2, 2, Side.SELL, 24_008, 30)),  // 30 contracts already waiting at 6002.00
                 new MarketEvent(ES, new Trade(3, Side.BUY, 24_008, 12)),    // 12 of them trade

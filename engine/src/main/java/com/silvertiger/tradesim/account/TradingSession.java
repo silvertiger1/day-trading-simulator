@@ -26,14 +26,18 @@ public final class TradingSession {
     private final long feeCentsPerContract;
     private final MatchingEngine engine;
     private final Map<Long, SimOrder> working = new LinkedHashMap<>();
+    private final ReplayBook book;
+    private final MarkPrice markPrice;
     private long lastFillPrice;
 
-    TradingSession(AccountService account, InstrumentSpec instrument, MarginSpec margin, long feeCentsPerContract,
-                   ReplayBook book, LatencyModel latency) {
+    TradingSession(AccountService account, InstrumentSpec instrument, MarginSpec margin, MarkRules markRules,
+                   long feeCentsPerContract, ReplayBook book, LatencyModel latency) {
         this.account = account;
         this.instrument = instrument;
         this.margin = margin;
         this.feeCentsPerContract = feeCentsPerContract;
+        this.book = book;
+        this.markPrice = new MarkPrice(markRules, book);
         MatchingListener orders = new MatchingListener() {
             @Override public void onFill(SimFill fill) { }
 
@@ -81,6 +85,9 @@ public final class TradingSession {
     /** Signed contracts: positive long, negative short. */
     public long positionQty() { return account.ledger().position(account.id(), instrument).qty(); }
 
+    /** The price this position is valued at now, for open P&L and margin. */
+    public Mark mark() { return markPrice.at(account.clock(), positionQty(), lastFillPrice); }
+
     public List<SimOrder> workingOrders() { return List.copyOf(working.values()); }
 
     /** Size ahead of a resting order at its price, or empty if it isn't resting in the book. */
@@ -91,6 +98,13 @@ public final class TradingSession {
     MatchingEngine engine() { return engine; }
 
     MarginSpec margin() { return margin; }
+
+    long feeCentsPerContract() { return feeCentsPerContract; }
+
+    void instantEnded(long ts) { markPrice.instantEnded(ts); }
+
+    /** Whether anyone is there to close against. A position opened by buying is closed by selling to the bids. */
+    boolean couldClose(Side openedBy) { return book.bestPrice(openedBy) != null; }
 
     void send(SimOrder order, long ts) {
         working.put(order.id(), order);
@@ -113,8 +127,8 @@ public final class TradingSession {
     }
 
     long unrealizedPnlCents() {
-        Long last = engine.lastTradePrice();
-        return account.ledger().unrealizedPnlCents(account.id(), instrument, last != null ? last : lastFillPrice);
+        if (positionQty() == 0) return 0;
+        return account.ledger().unrealizedPnlCentsAtHalfTicks(account.id(), instrument, mark().halfTicks());
     }
 
     private void onBooked(BookedFill booked) {
